@@ -330,4 +330,15 @@ else()
 endif()
 set(CPACK_INSTALL_CMAKE_PROJECTS
     "${CMAKE_BINARY_DIR};${PROJECT_NAME};Runtime;/")
+# Proprietary licence and third-party notices ship with every package.
+if(PACKAGE_DEB)
+    set(_DEST_DOC share/doc/spellbound-truesight)
+else()
+    set(_DEST_DOC .)
+endif()
+install(FILES       "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.txt"
+        DESTINATION ${_DEST_DOC}
+        COMPONENT   Runtime)
+
 include(CPack)
