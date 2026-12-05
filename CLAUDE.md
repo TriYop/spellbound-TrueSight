@@ -22,9 +22,7 @@ The plugin ships a curated library of reference presets built from real analyzed
 TrueSight was migrated off JUCE onto [DPF](https://github.com/DISTRHO/DPF) +
 the first-party `AudioPluginsCommon` library (workspace-wide JUCE→DPF
 migration, see `../../CLAUDE.md`). There is no JUCE anywhere in this repo any
-more — `Source/_juce_reference/` keeps the old JUCE `PluginProcessor`/
-`PluginEditor` sources around purely as a porting reference; they are not
-part of any CMake target.
+more (see "JUCE-era sources" below).
 
 ### Linux prerequisites (one-time)
 
@@ -203,9 +201,6 @@ Source/
   UI/MasteringAdvicePanel.h/.cpp — custom NanoVG panel (DGL NanoSubWidget):
                                     per-band EQ/mixbus/loudness numeric
                                     readout + resonance-cut list
-  _juce_reference/                — old JUCE PluginProcessor/PluginEditor,
-                                    kept only as a porting reference; not
-                                    compiled into any target
 ```
 
 **Built-in presets:** `CMakeLists.txt` globs `Presets/*.xml` at *configure*
@@ -244,3 +239,8 @@ list; `TrueSightPluginAdapter`'s single automatable parameter
 `TrueSightUI`'s `PresetSelector` widget via `parameterChanged()`/
 `onIndexSelected`. Each preset defines per-band target levels and other
 thresholds `deriveAdvice()` compares the live analysis against.
+
+## JUCE-era sources
+
+The pre-DPF JUCE sources (formerly `Source/_juce_reference/`) were removed from the tree. Comments that say "pre-DPF `<file>`" refer to them. They were last present at commit `7923e9d`:
+`git show 7923e9d:Source/_juce_reference/<file>`

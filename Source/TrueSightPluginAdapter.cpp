@@ -94,7 +94,7 @@ void TrueSightPluginAdapter::run(const float** inputs, float** outputs, uint32_t
     // DPF has no JUCE-style getPlayHead()/PositionInfo abstraction exposed to
     // Plugin directly for transport play-state in every format uniformly;
     // gate on signal level exactly like TrueSight's pre-migration Standalone
-    // path did (see Source/_juce_reference/PluginProcessor.cpp's "Standalone
+    // path did (see pre-DPF PluginProcessor.cpp's "Standalone
     // (no playhead)" branch) -- simpler and format-uniform, at the cost of
     // losing the DAW-transport-exact gating the JUCE version had when a host
     // playhead was available. Revisit if DPF exposes transport state later.

@@ -5,7 +5,7 @@
 #include "audioplugins/common/analysis/ResonancePeakPicker.h"
 #include <vector>
 
-// NanoVG port of Source/_juce_reference/PluginEditor.cpp:551's
+// NanoVG port of pre-DPF PluginEditor.cpp:551's
 // drawAdvicePanel() (per the Task 8 plan's Deviation 4) -- a simplified,
 // non-pixel-perfect numeric data table (per-band EQ gain/Q, mixbus comp,
 // loudness/limiter target, resonance-cut list). Visual polish is deferred to

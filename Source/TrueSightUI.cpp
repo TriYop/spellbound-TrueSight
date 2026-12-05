@@ -22,7 +22,7 @@ static constexpr uint kWindowWidth  = 760;
 static constexpr uint kWindowHeight = 640;
 
 // Carried over from the JUCE-era PluginEditor.cpp's kPercentileWarmupSec
-// (Source/_juce_reference/PluginEditor.cpp:34) -- gates buildAnalysisSnapshot()'s
+// (pre-DPF PluginEditor.cpp:34) -- gates buildAnalysisSnapshot()'s
 // use of the percentile (p50/p95) bands until this many seconds of playback
 // have accumulated since the last resetPeaks().
 static constexpr float kPercentileWarmupSec = 2.0f;
