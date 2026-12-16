@@ -15,7 +15,14 @@ TrueSight is a realtime audio analyzer DAW plugin (pre-mastering indicator) that
 
 ## Presets / Genre Targets
 
-The plugin ships a curated library of reference presets built from real analyzed tracks (`Presets/*.xml`, embedded at build time — see `CMakeLists.txt`'s `TRUESIGHT_PRESET_FILES` glob). Each preset defines the expected per-band levels, mono compatibility tolerances, and energy ranges for that reference material. The library is generated with `tools/preset-builder` (see that tool's README) and is expected to grow over time rather than stay fixed to a small archetype list — check `Presets/` for the current set.
+No preset is embedded or installed by the packages. The plugin reads the
+user's reference presets at load time (MixAdvice XML schema, see Common's
+`PresetIO`): `~/.local/share/spellbound/presets`, then
+`/usr/share/spellbound/presets`, then the read-only legacy folder
+`~/.config/MixAdvice/Presets`; on a duplicate name the user's copy wins
+(Windows/macOS equivalents come from Common's `SpellboundDirs`). Each preset
+defines per-band levels, mono compatibility tolerances and energy ranges. With
+an empty library the plugin shows its measurements and no advice.
 
 ## Build Commands
 
@@ -50,7 +57,7 @@ no clap-juce-extensions):
   patches are applied at configure time (`cmake/patches/dpf-clap-*.patch`,
   both real CLAP-validator-caught bugs, not yet reported upstream).
 - **`AudioPluginsCommon`** (`github.com/TriYop/spellbound-common`, private
-  repo), pinned to tag `v0.14.0` — provides the shared DSP (`SevenBandSplitter`
+  repo), pinned to tag `v0.20.0` — provides the shared DSP (`SevenBandSplitter`
   etc.), analysis (`AdviceSet`/`deriveAdvice`/`ResonancePeakPicker`), and HUI
   (`hui::dgl::SpectrumMeter`/`CorrelationGauge`/`PresetSelector`/`AdviceLabel`)
   libraries. No local patch is needed as of v0.9.2 — the two compile-error
@@ -127,9 +134,7 @@ TrueSight-<version>-linux-x86_64/
 ├── uninstall.sh    ← removes from all known locations
 ├── VST3/TrueSight.vst3/
 ├── CLAP/TrueSight.clap
-├── LV2/TrueSight.lv2/
-└── Presets/*.xml   ← reference copies; factory presets are compiled in
-                       (see Presets section above), not read from here
+└── LV2/TrueSight.lv2/
 ```
 
 There is no `bin/TrueSight` standalone binary in the tarball — TrueSight is
@@ -145,10 +150,7 @@ cd build-deb && cpack
 ```
 
 Produces `spellbound-truesight_<version>_<arch>.deb`, installing to
-`/usr/lib/{vst3,clap,lv2}` via `dpkg`. Reference preset XMLs land under
-`/usr/share/truesight/presets/` instead of the tarball's top-level
-`Presets/` (same files, FHS-appropriate location — factory presets are
-still compiled in, not read from either location). Requires `dpkg-dev` on
+`/usr/lib/{vst3,clap,lv2}` via `dpkg`. No presets are packaged. Requires `dpkg-dev` on
 the build host (provides `dpkg-shlibdeps`, which auto-derives the
 package's runtime `Depends:`). Uninstall with
 `sudo apt remove spellbound-truesight`.
@@ -189,32 +191,23 @@ Source/
                                     Common's AdviceSet/deriveAdvice),
                                     LoudnessAnalyser (EBU R128 LRA), AnalysisResult
                                     (lock-free atomics read by the UI thread)
-  Presets/PresetManager.h/.cpp   — framework-free preset store: built-in
-                                    presets embedded at configure time (see
-                                    below) plus user presets from
-                                    ~/.config/MixAdvice/Presets (path
-                                    intentionally left unchanged by the
-                                    TrueSight rebrand — it's a locked
-                                    cross-repo contract with Codex/
-                                    MasterTweak's own preset schema, see
-                                    ../CLAUDE.md's Cross-Plugin Naming Note)
+  Presets/PresetManager.h/.cpp   — framework-free preset library read from the
+                                    folders listed above (Common's
+                                    loadPresetLibrary), swapped in atomically
+  Presets/PresetSelection.h      — selection remembered by name (DPF state
+                                    "preset"); guards a restore against the
+                                    stale index parameter saved next to it
   UI/MasteringAdvicePanel.h/.cpp — custom NanoVG panel (DGL NanoSubWidget):
                                     per-band EQ/mixbus/loudness numeric
                                     readout + resonance-cut list
 ```
-
-**Built-in presets:** `CMakeLists.txt` globs `Presets/*.xml` at *configure*
-time and generates `${CMAKE_BINARY_DIR}/generated/EmbeddedPresets.h/.cpp`
-(name → raw XML text), replacing the old `juce_add_binary_data` step.
-Editing/adding a preset file requires a re-configure, not just a rebuild.
 
 **DSP/UI link boundary (`FILES_COMMON`/`FILES_DSP`/`FILES_UI` in
 `CMakeLists.txt`):** DPF's `<name>-ui` static lib links against `<name>`
 (`FILES_COMMON`) but *not* `<name>-dsp`, so anything the UI reaches
 non-virtually and non-inline must live in `FILES_COMMON` even if it's
 conceptually DSP — this bit both `AdviceAdapter.cpp` and, initially,
-`PresetManager.cpp`/`EmbeddedPresets.cpp` (both now correctly in
-`FILES_COMMON`).
+`PresetManager.cpp` (both now correctly in `FILES_COMMON`).
 
 **Data flow:**
 
@@ -233,12 +226,14 @@ run()
                          buildResonancePeaks() → MasteringAdvicePanel::update()
 ```
 
-**Preset system:** `PresetManager` holds the merged built-in + user preset
-list; `TrueSightPluginAdapter`'s single automatable parameter
-(`kParameterPresetIndex`) is the DAW-facing selector, mirrored into
-`TrueSightUI`'s `PresetSelector` widget via `parameterChanged()`/
-`onIndexSelected`. Each preset defines per-band target levels and other
-thresholds `deriveAdvice()` compares the live analysis against.
+**Preset system:** `PresetManager` holds the library;
+`TrueSightPluginAdapter`'s single automatable parameter
+(`kParameterPresetIndex`, fixed range 0..1023, clamped to the library) is the
+DAW-facing selector. The DPF states are `zoom`, `preset` (name, wins over the
+restored index; a missing preset means "no preset") and `lang` (stored, not
+used yet). `TrueSightUI` mirrors the plugin's actual selection in `uiIdle()`.
+Each preset defines the targets `deriveAdvice()` compares the live analysis
+against.
 
 ## JUCE-era sources
 

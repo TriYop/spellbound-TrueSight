@@ -14,6 +14,16 @@ void MasteringAdvicePanel::update(const audioplugins::common::analysis::AdviceSe
     advice_ = advice;
     resonances_ = resonances;
     lraLu_ = lraLu;
+    hasAdvice_ = true;
+    repaint();
+}
+
+void MasteringAdvicePanel::updateMeasurements(const std::vector<audioplugins::common::analysis::ResonancePeak>& resonances,
+                                               const float lraLu)
+{
+    resonances_ = resonances;
+    lraLu_ = lraLu;
+    hasAdvice_ = false;
     repaint();
 }
 
@@ -35,7 +45,7 @@ void MasteringAdvicePanel::onNanoDisplay()
     const float slotW = w / static_cast<float>(BandConfig::numBands);
     char line[64];
 
-    for (size_t i = 0; i < static_cast<size_t>(BandConfig::numBands); ++i)
+    for (size_t i = 0; hasAdvice_ && i < static_cast<size_t>(BandConfig::numBands); ++i)
     {
         const auto& eq = advice_.eq[i];
         const float x = static_cast<float>(i) * slotW + 4.f;
@@ -58,12 +68,22 @@ void MasteringAdvicePanel::onNanoDisplay()
     const auto& mb = advice_.mixbusComp;
     std::snprintf(line, sizeof(line), "Mixbus: T:%.0f  %.1f:1  A:%.0fms R:%.0fms  Mkp:+%.1fdB",
                   mb.thresholdDb, mb.ratio, mb.attackMs, mb.releaseMs, mb.makeupDb);
-    beginPath();
-    fillColor(DGL_NAMESPACE::Color(0xcc, 0xcc, 0xcc, 1.0f));
-    text(4.f, 36.f, line, nullptr);
-    closePath();
+    if (hasAdvice_)
+    {
+        beginPath();
+        fillColor(DGL_NAMESPACE::Color(0xcc, 0xcc, 0xcc, 1.0f));
+        text(4.f, 36.f, line, nullptr);
+        closePath();
+    }
 
-    if (lraLu_ > 0.f)
+    if (! hasAdvice_)
+    {
+        if (lraLu_ > 0.f)
+            std::snprintf(line, sizeof(line), "LRA: %.1f LU", lraLu_);
+        else
+            std::snprintf(line, sizeof(line), "LRA: --");
+    }
+    else if (lraLu_ > 0.f)
         std::snprintf(line, sizeof(line), "LRA: %.1f LU   Limiter target: %.1f LUFS   Ceiling: -1.0 dBTP",
                       lraLu_, advice_.limiter.targetLufsApprox);
     else

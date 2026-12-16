@@ -1,0 +1,130 @@
+#include "Presets/PresetSelection.h"
+#include "preset_fixtures.h"
+#include "test_runner.h"
+
+namespace {
+struct Fixture
+{
+    TempLibrary lib;
+    PresetManager mgr;
+    explicit Fixture (const char* id) : lib (id)
+    {
+        for (const char* n : { "Alpha", "Bravo", "Charlie" })
+            TempLibrary::write (lib.dirs.userPresets(), n);
+        mgr.reload (lib.dirs);
+    }
+};
+}
+
+static void fresh_selection_is_first_preset()
+{
+    Fixture f ("sel_fresh");
+    PresetSelection sel (f.mgr);
+    CHECK (sel.index() == 0);
+    CHECK (sel.name() == "Alpha");
+}
+
+static void host_index_is_clamped_to_list()
+{
+    Fixture f ("sel_clamp");
+    PresetSelection sel (f.mgr);
+    sel.setFromHost (999.f);
+    CHECK (sel.index() == 2);
+    sel.setFromHost (-4.f);
+    CHECK (sel.index() == 0);
+    sel.setFromHost (1.f);
+    CHECK (sel.name() == "Bravo");
+}
+
+static void restored_name_wins_over_restored_index()
+{
+    Fixture f ("sel_wins");
+    PresetSelection sel (f.mgr);
+    sel.restore ("Charlie");
+    sel.setFromHost (0.f);          // the stale index saved next to the name
+    CHECK (sel.index() == 2);
+    sel.setFromHost (1.f);          // later automation applies again
+    CHECK (sel.index() == 1);
+}
+
+static void removed_preset_means_no_preset()
+{
+    Fixture f ("sel_removed");
+    PresetSelection sel (f.mgr);
+    sel.restore ("Deleted");
+    sel.setFromHost (1.f);
+    CHECK (sel.index() == -1);
+    CHECK_MSG (sel.name() == "Deleted", "a re-save must keep the remembered name");
+}
+
+static void index_restored_after_first_block_is_still_ignored()
+{
+    // LV2 applies the control port at the start of the first run().
+    Fixture f ("sel_lv2");
+    PresetSelection sel (f.mgr);
+    sel.restore ("Charlie");
+    sel.tick();
+    sel.setFromHost (0.f);
+    CHECK (sel.index() == 2);
+}
+
+static void guard_expires_when_no_index_follows()
+{
+    Fixture f ("sel_expire");
+    PresetSelection sel (f.mgr);
+    sel.restore ("Charlie");
+    sel.tick();
+    sel.tick();
+    sel.setFromHost (0.f);
+    CHECK (sel.index() == 0);
+}
+
+static void user_pick_is_never_ignored()
+{
+    Fixture f ("sel_pick");
+    PresetSelection sel (f.mgr);
+    sel.restore ("Deleted");
+    sel.select (1);
+    CHECK (sel.name() == "Bravo");
+    sel.setFromHost (2.f);
+    CHECK (sel.index() == 2);
+}
+
+static void empty_saved_name_keeps_index_restore()
+{
+    Fixture f ("sel_noname");
+    PresetSelection sel (f.mgr);
+    sel.restore ("");
+    sel.restore (nullptr);
+    sel.setFromHost (2.f);
+    CHECK (sel.index() == 2);
+}
+
+static void empty_library_is_safe()
+{
+    TempLibrary lib ("sel_empty");
+    PresetManager mgr;
+    mgr.reload (lib.dirs);
+    PresetSelection sel (mgr);
+    CHECK (sel.index() == -1);
+    CHECK (sel.name().empty());
+    sel.setFromHost (3.f);
+    sel.select (0);
+    CHECK (sel.index() == -1);
+    sel.restore ("Kept");
+    CHECK (sel.name() == "Kept");
+}
+
+int main()
+{
+    fresh_selection_is_first_preset();
+    host_index_is_clamped_to_list();
+    restored_name_wins_over_restored_index();
+    removed_preset_means_no_preset();
+    index_restored_after_first_block_is_still_ignored();
+    guard_expires_when_no_index_follows();
+    user_pick_is_never_ignored();
+    empty_saved_name_keeps_index_restore();
+    empty_library_is_safe();
+    TEST_SUMMARY();
+}

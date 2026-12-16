@@ -28,7 +28,7 @@ add_truesight_test(test_band_config test_band_config.cpp AudioPluginsCommon::ana
 
 add_truesight_test(test_preset_conversion test_preset_conversion.cpp AudioPluginsCommon::analysis)
 target_compile_definitions(test_preset_conversion PRIVATE
-    TRUESIGHT_PRESETS_DIR="${CMAKE_SOURCE_DIR}/Presets")
+    TRUESIGHT_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
 add_truesight_test(test_loudness_golden test_loudness_golden.cpp AudioPluginsCommon::analysis)
 
@@ -60,6 +60,9 @@ add_truesight_test(test_analyser_engine
 add_truesight_test(test_preset_manager
     test_preset_manager.cpp
     ${CMAKE_SOURCE_DIR}/Source/Presets/PresetManager.cpp
-    ${CMAKE_BINARY_DIR}/generated/EmbeddedPresets.cpp
     AudioPluginsCommon::analysis)
-target_include_directories(test_preset_manager PRIVATE ${CMAKE_BINARY_DIR}/generated)
+
+add_truesight_test(test_preset_selection
+    test_preset_selection.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Presets/PresetManager.cpp
+    AudioPluginsCommon::analysis)

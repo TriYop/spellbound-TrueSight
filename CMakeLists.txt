@@ -76,49 +76,6 @@ else()
     set(TRUESIGHT_ATOMIC_LIB "")
 endif()
 
-# ── Built-in presets, embedded at configure time ────────────────────────────
-# Framework-free replacement for juce_add_binary_data: generates a small
-# EmbeddedPresets.h/.cpp pair (name -> raw XML text) under
-# ${CMAKE_BINARY_DIR}/generated so PresetManager can compile in the built-in
-# presets without linking juce_core. Runs at *configure* time, so a
-# new/edited Presets/*.xml requires a re-configure, not just a rebuild --
-# acceptable since presets already required a rebuild under the old
-# juce_add_binary_data too. Unchanged from Task 4.
-file(GLOB TRUESIGHT_PRESET_FILES "Presets/*.xml")
-
-set(_EMBED_CPP "${CMAKE_BINARY_DIR}/generated/EmbeddedPresets.cpp")
-set(_EMBED_CPP_CONTENT "#include \"EmbeddedPresets.h\"\n\nnamespace {\n")
-set(_EMBED_ENTRIES "")
-foreach(_preset_file ${TRUESIGHT_PRESET_FILES})
-    get_filename_component(_name ${_preset_file} NAME_WE)
-    # Preset file stems can contain hyphens (e.g. "electro-90") or non-ASCII
-    # characters (e.g. "zouk-la-sé-sel-medicaman"), neither of which are
-    # valid/portable in a C++ identifier -- replace every character outside
-    # [A-Za-z0-9_] for the generated variable name, while keeping the
-    # original stem as the map's string key. Plain `-` -> `_` alone (the
-    # prior version of this sanitizer) left non-ASCII bytes in the
-    # identifier; those compile fine under GCC/Clang's extended-identifier
-    # support but MSVC rejects them outright (error C3872) when the
-    # generated .cpp is read back without a UTF-8 BOM/source-charset flag,
-    # since the raw UTF-8 bytes get misdecoded per-byte against the active
-    # codepage -- caught by windows-latest CI once Windows builds got past
-    # the unrelated corrupt-patch failure this task also fixes.
-    string(REGEX REPLACE "[^A-Za-z0-9_]" "_" _safe_name "${_name}")
-    file(READ ${_preset_file} _xml_content)
-    # Raw string delimiter ")XML(" doesn't appear in any file under Presets/,
-    # so no escaping of the XML body itself is needed.
-    string(APPEND _EMBED_CPP_CONTENT "constexpr const char* k${_safe_name} = R\"XML(${_xml_content})XML\";\n")
-    string(APPEND _EMBED_ENTRIES "        { \"${_name}\", k${_safe_name} },\n")
-endforeach()
-string(APPEND _EMBED_CPP_CONTENT "\n} // namespace\n\n")
-string(APPEND _EMBED_CPP_CONTENT "const std::vector<EmbeddedPreset>& getEmbeddedPresets()\n{\n")
-string(APPEND _EMBED_CPP_CONTENT "    static const std::vector<EmbeddedPreset> presets = {\n${_EMBED_ENTRIES}    };\n")
-string(APPEND _EMBED_CPP_CONTENT "    return presets;\n}\n")
-file(WRITE ${_EMBED_CPP} "${_EMBED_CPP_CONTENT}")
-
-file(WRITE "${CMAKE_BINARY_DIR}/generated/EmbeddedPresets.h"
-"#pragma once\n#include <string>\n#include <vector>\n\nstruct EmbeddedPreset { const char* name; const char* xmlText; };\nconst std::vector<EmbeddedPreset>& getEmbeddedPresets();\n")
-
 set(TRUESIGHT_DPF_TARGETS vst3 clap lv2)
 if(APPLE)
     list(APPEND TRUESIGHT_DPF_TARGETS au)
@@ -130,8 +87,8 @@ endif()
 # plugin's first UI translation unit; Task 8 (this one) adds
 # Source/UI/MasteringAdvicePanel.cpp to the same FILES_UI list.
 #
-# Source/Analysis/AdviceAdapter.cpp and Source/Presets/PresetManager.cpp (plus
-# its generated EmbeddedPresets.cpp) live in FILES_COMMON, not FILES_DSP:
+# Source/Analysis/AdviceAdapter.cpp and Source/Presets/PresetManager.cpp
+# live in FILES_COMMON, not FILES_DSP:
 # DPF's <name>-ui static lib links PUBLIC against <name> (the FILES_COMMON
 # lib) but NOT against <name>-dsp, so a symbol only compiled into FILES_DSP
 # is invisible to the UI's link step. TrueSightUI.cpp (Task 8) is the first
@@ -139,20 +96,16 @@ endif()
 # surfaced this for AdviceAdapter.cpp -- see DPF's cmake/DPF-plugin.cmake,
 # function dpf_add_plugin. The final whole-branch review (I4) found the same
 # bug class in PresetManager.cpp: TrueSightUI::uiIdle() reads the preset list
-# every tick via getNumPresets()/getPreset(), which only happened to link
-# because those two are defined inline in PresetManager.h -- findByName(),
-# refresh() and getUserPresetsDir() are out-of-line and would have reproduced
-# Task 8's exact link failure on the first UI-side call. General rule going
-# forward: anything the UI can reach non-virtually and non-inline must be in
-# FILES_COMMON, not FILES_DSP, regardless of which "side" it conceptually
-# belongs to.
+# every tick; an out-of-line member there reproduces Task 8's exact link
+# failure on the first UI-side call. General rule going forward: anything the
+# UI can reach non-virtually and non-inline must be in FILES_COMMON, not
+# FILES_DSP, regardless of which "side" it conceptually belongs to.
 dpf_add_plugin(TrueSight
     TARGETS ${TRUESIGHT_DPF_TARGETS}
     UI_TYPE opengl
     FILES_COMMON
         Source/Analysis/AdviceAdapter.cpp
         Source/Presets/PresetManager.cpp
-        ${CMAKE_BINARY_DIR}/generated/EmbeddedPresets.cpp
     FILES_DSP
         Source/TrueSightPluginAdapter.cpp
         Source/Analysis/AnalyserEngine.cpp
@@ -163,7 +116,7 @@ dpf_add_plugin(TrueSight
         Source/UI/MasteringAdvicePanel.cpp
 )
 
-target_include_directories(TrueSight PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Source" "${CMAKE_BINARY_DIR}/generated")
+target_include_directories(TrueSight PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 
 # DPF's dpf_add_plugin() unconditionally compiles dgl/src/pugl.cpp's inlined
 # WebViewImpl.cpp (a DPF bug: USE_FILE_BROWSER/USE_WEB_VIEW are forwarded to
@@ -206,7 +159,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # would fail.
 FetchContent_Declare(AudioPluginsCommon
     GIT_REPOSITORY https://github.com/TriYop/spellbound-common.git
-    GIT_TAG        v0.14.0
+    GIT_TAG        v0.20.0
     GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(AudioPluginsCommon)
@@ -244,12 +197,10 @@ if(PACKAGE_DEB)
     set(_DEST_VST3    lib/vst3)
     set(_DEST_CLAP    lib/clap)
     set(_DEST_LV2     lib/lv2)
-    set(_DEST_PRESETS share/truesight/presets)
 else()
     set(_DEST_VST3    VST3)
     set(_DEST_CLAP    CLAP)
     set(_DEST_LV2     LV2)
-    set(_DEST_PRESETS Presets)
 endif()
 
 set(_BIN "${CMAKE_BINARY_DIR}/bin")
@@ -276,10 +227,6 @@ install(DIRECTORY  "${_BIN}/TrueSight.lv2"
         DESTINATION ${_DEST_LV2}
         COMPONENT   Runtime
         USE_SOURCE_PERMISSIONS)
-
-install(FILES      ${TRUESIGHT_PRESET_FILES}
-        DESTINATION ${_DEST_PRESETS}
-        COMPONENT   Runtime)
 
 # bash scripts are meaningless in a Windows zip
 if(NOT PACKAGE_DEB AND NOT WIN32)

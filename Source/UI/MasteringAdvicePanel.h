@@ -19,6 +19,10 @@ public:
                 const std::vector<audioplugins::common::analysis::ResonancePeak>& resonances,
                 float lraLu);
 
+    // No reference preset: measurements only, no advice against a target.
+    void updateMeasurements(const std::vector<audioplugins::common::analysis::ResonancePeak>& resonances,
+                            float lraLu);
+
 protected:
     void onNanoDisplay() override;
 
@@ -26,6 +30,7 @@ private:
     audioplugins::common::analysis::AdviceSet advice_;
     std::vector<audioplugins::common::analysis::ResonancePeak> resonances_;
     float lraLu_ = 0.f;
+    bool hasAdvice_ = false;
 
     DISTRHO_LEAK_DETECTOR(MasteringAdvicePanel)
 };

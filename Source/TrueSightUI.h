@@ -26,7 +26,11 @@ protected:
     void stateChanged(const char* key, const char* value) override;
 
 private:
+    enum class Message { none, warmup, noPreset };
+
     void refreshPresetSelector();
+    void syncPresetSelector();
+    void showMessage(Message message);
 
     TrueSightPluginAdapter* const fPluginPtr;
 
@@ -37,6 +41,8 @@ private:
     std::unique_ptr<audioplugins::common::hui::dgl::PresetSelector> fPresetSelector;
     std::unique_ptr<audioplugins::common::hui::dgl::AdviceLabel> fWarmupLabel;
     std::unique_ptr<MasteringAdvicePanel> fAdvicePanel;
+    int fShownPresetIndex = -1;
+    Message fShownMessage = Message::warmup;   // the constructor's label text
 
     DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrueSightUI)
 };

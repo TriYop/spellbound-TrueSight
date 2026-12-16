@@ -27,6 +27,8 @@ static constexpr uint kWindowHeight = 640;
 // have accumulated since the last resetPeaks().
 static constexpr float kPercentileWarmupSec = 2.0f;
 
+static constexpr const char* kWarmupText = "Play audio to compute mastering recommendations";
+
 // Preset bar: selector at x=20 (closed 300x28), pills right-aligned to the
 // content edge (kWindowWidth - 20) and clear of the selector by 8px.
 static constexpr float kPresetBarX = 20.0f, kPresetBarY = 12.0f, kPresetBarH = 28.0f;
@@ -63,7 +65,7 @@ TrueSightUI::TrueSightUI()
     fPresetSelector->setClosedSize(static_cast<uint>(kPresetSelectorW), static_cast<uint>(kPresetBarH));
     fPresetSelector->onIndexSelected = [this](int index)
     {
-        fPluginPtr->setParameterValue(kParameterPresetIndex, static_cast<float>(index));
+        fPluginPtr->selectPreset(index);
         setParameterValue(kParameterPresetIndex, static_cast<float>(index));   // notify host
     };
 
@@ -71,7 +73,7 @@ TrueSightUI::TrueSightUI()
     fWarmupLabel->setAbsolutePos(20, 400);
     fWarmupLabel->setSize(720, 28);
     fWarmupLabel->setCategory(AdviceCategory::WARNING);
-    fWarmupLabel->setText("Play audio to compute mastering recommendations");
+    fWarmupLabel->setText(kWarmupText);
 
     fAdvicePanel = std::make_unique<MasteringAdvicePanel>(this);
     fAdvicePanel->setAbsolutePos(20, 440);
@@ -95,30 +97,42 @@ void TrueSightUI::stateChanged(const char* key, const char* value)
 
 void TrueSightUI::refreshPresetSelector()
 {
-    const auto& mgr = fPluginPtr->getPresetManager();
+    const auto presets = fPluginPtr->getPresetManager().snapshot();
     std::vector<PresetEntry> entries;
-    entries.reserve(static_cast<size_t>(mgr.getNumPresets()));
-    for (int i = 0; i < mgr.getNumPresets(); ++i)
-        entries.push_back({ mgr.getPreset(i).name, /*isFactory=*/true });   // no user Save/Delete -- see plan's Deviation 3
+    entries.reserve(presets->size());
+    for (const auto& preset : *presets)
+        entries.push_back({ preset.name, /*isFactory=*/true });   // no user Save/Delete -- see plan's Deviation 3
     fPresetSelector->setEntries(std::move(entries));
-    fPresetSelector->setCurrentIndex(static_cast<int>(fPluginPtr->getParameterValue(kParameterPresetIndex)));
+    syncPresetSelector();
 }
 
-void TrueSightUI::parameterChanged(const uint32_t index, const float value)
+void TrueSightUI::syncPresetSelector()
 {
-    if (index == kParameterPresetIndex)
-        fPresetSelector->setCurrentIndex(static_cast<int>(value));
+    const int index = fPluginPtr->getSelectedPresetIndex();
+    if (index != fShownPresetIndex)
+    {
+        fShownPresetIndex = index;
+        fPresetSelector->setCurrentIndex(index);   // -1 shows "(no preset)"
+    }
+}
+
+void TrueSightUI::parameterChanged(uint32_t, float)
+{
+    // The host value cannot express "no preset" and may be a stale restore
+    // value; uiIdle() mirrors the plugin's actual selection instead.
 }
 
 void TrueSightUI::uiIdle()
 {
     fZoomPills.onIdle();
+    syncPresetSelector();
 
     const auto snap = fPluginPtr->getAnalysisResult().read();
 
     std::array<float, BandConfig::numBands> levelsL{}, levelsR{}, refs{};
-    const auto& preset = fPluginPtr->getPresetManager().getPreset(
-        static_cast<int>(fPluginPtr->getParameterValue(kParameterPresetIndex)));
+    const auto presets = fPluginPtr->getPresetManager().snapshot();
+    const auto* preset = fShownPresetIndex >= 0 && static_cast<size_t>(fShownPresetIndex) < presets->size()
+                             ? &(*presets)[static_cast<size_t>(fShownPresetIndex)] : nullptr;
 
     for (int i = 0; i < BandConfig::numBands; ++i)
     {
@@ -126,7 +140,8 @@ void TrueSightUI::uiIdle()
         const float floor = BandConfig::displayFloorDb, ceil = BandConfig::displayCeilDb;
         levelsL[static_cast<size_t>(i)] = std::clamp((snap.rmsDbL[static_cast<size_t>(i)] - floor) / (ceil - floor), 0.f, 1.f);
         levelsR[static_cast<size_t>(i)] = std::clamp((snap.rmsDbR[static_cast<size_t>(i)] - floor) / (ceil - floor), 0.f, 1.f);
-        refs[static_cast<size_t>(i)]    = std::clamp((preset.bandRmsDb[static_cast<size_t>(i)] - floor) / (ceil - floor), 0.f, 1.f);
+        if (preset != nullptr)   // 0 = no reference line
+            refs[static_cast<size_t>(i)] = std::clamp((preset->bandRmsDb[static_cast<size_t>(i)] - floor) / (ceil - floor), 0.f, 1.f);
 
         fCorrelationGauges[static_cast<size_t>(i)]->setValue(
             (snap.correlation[static_cast<size_t>(i)] + 1.f) * 0.5f);   // correlation is -1..1, gauge wants 0..1
@@ -135,20 +150,41 @@ void TrueSightUI::uiIdle()
     fSpectrumMeter->setReferences(refs.data());
 
     const float overallMax = (snap.peakOverallDbL + snap.peakOverallDbR) * 0.5f;
-    fWarmupLabel->setVisible(overallMax <= -99.f);
+    showMessage(preset == nullptr ? Message::noPreset
+                : overallMax <= -99.f ? Message::warmup : Message::none);
 
     if (overallMax > -99.f)
     {
-        const auto commonSnap = buildAnalysisSnapshot(snap, kPercentileWarmupSec);
-        const auto advice = audioplugins::common::analysis::deriveAdvice(commonSnap, preset);
-        auto resonances = buildResonancePeaks(snap);
         fAdvicePanel->setVisible(true);
-        fAdvicePanel->update(advice, resonances, snap.lraLu);
+        auto resonances = buildResonancePeaks(snap);
+        if (preset != nullptr)
+        {
+            const auto commonSnap = buildAnalysisSnapshot(snap, kPercentileWarmupSec);
+            const auto advice = audioplugins::common::analysis::deriveAdvice(commonSnap, *preset);
+            fAdvicePanel->update(advice, resonances, snap.lraLu);
+        }
+        else
+        {
+            fAdvicePanel->updateMeasurements(resonances, snap.lraLu);
+        }
     }
     else
     {
         fAdvicePanel->setVisible(false);
     }
+}
+
+void TrueSightUI::showMessage(const Message message)
+{
+    if (message == fShownMessage) return;
+    fShownMessage = message;
+
+    if (message == Message::warmup)
+        fWarmupLabel->setText(kWarmupText);
+    else if (message == Message::noPreset)
+        fWarmupLabel->setText("No reference preset. Presets folder: "
+                              + audioplugins::common::analysis::currentDirs().userPresets().string());
+    fWarmupLabel->setVisible(message != Message::none);
 }
 
 void TrueSightUI::onNanoDisplay() {}
