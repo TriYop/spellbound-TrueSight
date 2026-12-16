@@ -13,16 +13,66 @@ TrueSight is a realtime audio analyzer DAW plugin (pre-mastering indicator) that
 - **Spectrum fullness**: Coverage gaps across the frequency spectrum
 - **Energy levels**: Dynamic range and energy distribution issues
 
-## Presets / Genre Targets
+## Reference preset library (XDG)
 
-No preset is embedded or installed by the packages. The plugin reads the
-user's reference presets at load time (MixAdvice XML schema, see Common's
-`PresetIO`): `~/.local/share/spellbound/presets`, then
-`/usr/share/spellbound/presets`, then the read-only legacy folder
-`~/.config/MixAdvice/Presets`; on a duplicate name the user's copy wins
-(Windows/macOS equivalents come from Common's `SpellboundDirs`). Each preset
-defines per-band levels, mono compatibility tolerances and energy ranges. With
-an empty library the plugin shows its measurements and no advice.
+No preset is embedded in the plugin or installed by its packages. The user
+builds reference presets with Codex/MasterTweak (or exports them from
+MixAdvice) into `~/.local/share/spellbound/presets`. Each one is a MixAdvice
+XML file (Common's `PresetIO`) with per-band levels, mono compatibility
+tolerances and energy ranges. With an empty library the plugin shows its
+measurements and no advice.
+
+Folders are resolved by Common's `SpellboundDirs`; on a duplicate name the
+first one listed wins:
+
+1. user: `$XDG_DATA_HOME/spellbound/presets` (default `~/.local/share/...`)
+2. system: `/usr/share/spellbound/presets`
+3. legacy, read-only: `~/.config/MixAdvice/Presets`
+
+(Windows/macOS equivalents also come from `SpellboundDirs`.) The library is
+read when the plugin is instantiated and again on Rescan.
+
+## Parameters and states
+
+Parameters are append only (hosts store automation by index, LV2 numbers its
+ports from it):
+
+| Index | Parameter | Symbol | Range | "Nothing measured" |
+|---|---|---|---|---|
+| 0 | Preset (input, automatable) | `preset` | 0..1023, clamped to the library | - |
+| 1 | Momentary Loudness (output) | `lufs_m` | -70..10 LUFS | -70 |
+| 2 | Short-term Loudness (output) | `lufs_s` | -70..10 LUFS | -70 |
+| 3 | Integrated Loudness (output) | `lufs_i` | -70..10 LUFS | -70 |
+| 4 | True Peak (output) | `true_peak` | -100..6 dBTP | -100 |
+| 5 | Correlation (output) | `correlation` | -1..1 | 1 |
+| 6 | Score (output) | `score` | -1..100 | -1 |
+
+The score is -1 until the UI publishes one through `setScoreOverall()` (so also
+with the UI closed), and whenever no preset is selected. It is the live score
+(3 s window for tonal balance, width and PLR; integrated loudness and LRA), not
+the stable one; the 3 s band meters only run while there is signal, so during
+silence the live score holds its last value rather than falling. The stable
+score (integrated values) shows in the panel once both `integratedSeconds` and
+`secondsSinceReset` reach 30 s.
+
+| State | Content |
+|---|---|
+| `preset` | name of the selected preset; wins over the restored index |
+| `lang` | `fr`/`en`; empty = follow the locale (LC_ALL, LC_MESSAGES, then LANG) |
+| `zoom` | zoom pill index, `0`..`3` (1x/1.2x/1.5x/2x) |
+
+Known limits:
+
+- Projects saved by earlier builds store only a preset index, which now points
+  into the user's own library: re-select the preset after loading them.
+- Host automation on the preset parameter overrides the restored name (only the
+  single index write that accompanies a state restore is ignored).
+- A saved name missing from the library means "no preset"; the name is kept.
+- Integrated loudness, true peak and width reset on host transport start or
+  the Reset button (and when the plugin is re-prepared). Silence or a stopped
+  transport alone does not reset them; a host without transport information
+  only offers the button.
+- The window is 760x760, so the 1.5x and 2x zoom steps exceed a 1080p screen.
 
 ## Build Commands
 
@@ -53,9 +103,9 @@ no clap-juce-extensions):
 
 - **DPF**, pinned to a commit SHA on `main` (DPF has no tagged releases) —
   see `AUDIOPLUGINS_DPF_GIT_TAG` in `CMakeLists.txt` for the exact commit,
-  shared with the sibling Hex/Pugilist repos that migrated first. Two small
-  patches are applied at configure time (`cmake/patches/dpf-clap-*.patch`,
-  both real CLAP-validator-caught bugs, not yet reported upstream).
+  shared with the sibling Hex/Pugilist repos that migrated first. Three small
+  patches are applied at configure time (`cmake/patches/`: two
+  CLAP-validator-caught bugs not yet reported upstream, and LV2 `ui:resize`).
 - **`AudioPluginsCommon`** (`github.com/TriYop/spellbound-common`, private
   repo), pinned to tag `v0.20.0` — provides the shared DSP (`SevenBandSplitter`
   etc.), analysis (`AdviceSet`/`deriveAdvice`/`ResonancePeakPicker`), and HUI
@@ -214,7 +264,11 @@ conceptually DSP — this bit both `AdviceAdapter.cpp` and, initially,
 ```
 run()
   └─ TrueSightPluginAdapter::run() (audio thread, real-time-safe)
-       └─ AnalyserEngine::process() — SevenBandSplitter → per-band RMS/peak/
+       ├─ getTimePosition().playing (DISTRHO_PLUGIN_WANT_TIMEPOS): a transport
+       │  start, like the Reset button, calls resetIntegrated()
+       ├─ AnalyserEngine::processLoudness() — every block, silence included, so
+       │  momentary/short-term fall back: LUFS M/S/I, LRA, true peak
+       └─ AnalyserEngine::process() — only above the signal gate: SevenBandSplitter → per-band RMS/peak/
           correlation/crest → AnalysisResult atomics; mono downmix pushed to
           ResonanceWorker's lock-free FIFO
             └─ ResonanceWorker background thread — FFT + peak-pick, publishes
@@ -232,23 +286,12 @@ run()
                          setScoreOverall() (the score output; -1 on UI close)
 ```
 
-**Preset system:** `PresetManager` holds the library;
-`TrueSightPluginAdapter`'s single automatable parameter
-(`kParameterPresetIndex`, fixed range 0..1023, clamped to the library) is the
-DAW-facing selector. Six output parameters follow it (momentary / short-term /
-integrated LUFS, true peak, correlation, score); append only, so the selector
-stays at index 0. The score is -1 until the UI publishes one through
-`setScoreOverall()`, and whenever no preset is selected. It publishes the live
-score (3 s window for tonal balance, width and PLR; integrated loudness and
-LRA), not the stable one; the 3 s band meters only run while there is signal,
-so during silence the live score holds its last value rather than falling. The
-stable score (integrated values) shows once both `integratedSeconds` and
-`secondsSinceReset` reach 30 s. After a Rescan that moves the selected preset to
-another index, the UI reports the new index to the host. The DPF states are `zoom`, `preset` (name, wins over the
-restored index; a missing preset means "no preset") and `lang` ("fr"/"en",
-empty = follow the locale: LC_ALL, LC_MESSAGES, then LANG). `TrueSightUI` mirrors the plugin's actual selection in `uiIdle()`.
-Each preset defines the targets `deriveAdvice()` compares the live analysis
-against.
+**Preset system:** `PresetManager` holds the library and `PresetSelection` the
+current choice (see "Reference preset library" and "Parameters and states"
+above). `TrueSightUI` mirrors the plugin's actual selection in `uiIdle()`; after
+a Rescan that moves the selected preset to another index, it reports the new
+index to the host. Each preset defines the targets `deriveAdvice()` compares the
+live analysis against.
 
 ## JUCE-era sources
 
