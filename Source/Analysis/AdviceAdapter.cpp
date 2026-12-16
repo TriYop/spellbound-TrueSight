@@ -71,6 +71,15 @@ audioplugins::common::analysis::AnalysisSnapshot buildScoreSnapshot (
                                           : meanDb (snap.avgRmsDbL[i],   snap.avgRmsDbR[i]);
     out.overallAvgDb = shortTerm ? meanDb (snap.shortOverallRmsDbL, snap.shortOverallRmsDbR)
                                  : meanDb (snap.avgOverallRmsDbL,   snap.avgOverallRmsDbR);
+    if (shortTerm)
+    {
+        for (size_t i = 0; i < static_cast<size_t> (BandConfig::numBands); ++i)
+            out.bands[i].widthDb = measured (snap.shortWidthDb[i], AnalysisResult::kAbsent);
+        out.plrDb = measured (snap.shortPlrDb, AnalysisResult::kAbsent);
+    }
+    // LRA stays integrated in both windows: it is the spread of the short-term
+    // loudness over the whole take, and a 3 s window holds a single short-term
+    // value, so a "3 s LRA" would always read ~0.
     out.lraLu = snap.lraLu > 0.f ? snap.lraLu : std::numeric_limits<float>::quiet_NaN();
     return out;
 }

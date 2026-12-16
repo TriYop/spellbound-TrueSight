@@ -81,6 +81,16 @@ struct AnalysisResult
     // Per-band stereo width 10*log10(side/mid) since last resetIntegrated(), -60..+20 dB.
     std::array<std::atomic<float>, numBands> widthDb;
 
+    // Live (3 s) counterparts for the proximity score. Width: Side/Mid energies
+    // on a 3 s exponential window per band (kAbsent until signal; like the band
+    // levels it holds during the signal gate's silence). True peak: max over the
+    // last 3-3.1 s (100 ms buckets). PLR: that peak minus shortTermLufs. Width is
+    // band-processing state (sliding, not reset); the peak hold and PLR restart
+    // with resetIntegrated(), like the short-term loudness they pair with.
+    std::array<std::atomic<float>, numBands> shortWidthDb;
+    std::atomic<float> shortTruePeakDbtp { -100.f };
+    std::atomic<float> shortPlrDb { kAbsent };
+
     // Detected spectral resonance peaks (cut suggestions). Published from the audio
     // thread (ResonanceWorker::pushSamples(), copying the background worker's latest
     // peak-pick result) so that, like the rest of this struct, only the audio thread
@@ -108,6 +118,7 @@ struct AnalysisResult
         for (auto& a : p50RmsDb)     a.store (-100.f, std::memory_order_relaxed);
         for (auto& a : p95RmsDb)     a.store (-100.f, std::memory_order_relaxed);
         for (auto& a : widthDb)      a.store (kAbsent, std::memory_order_relaxed);
+        for (auto& a : shortWidthDb) a.store (kAbsent, std::memory_order_relaxed);
         for (auto& a : resonanceFreqHz) a.store (0.f, std::memory_order_relaxed);
         for (auto& a : resonanceQ)      a.store (1.f, std::memory_order_relaxed);
         for (auto& a : resonanceGainDb) a.store (0.f, std::memory_order_relaxed);
@@ -167,6 +178,9 @@ public:
         float plrDb                 { kAbsent };
         float integratedSeconds     { 0.f };
         std::array<float, numBands> widthDb = absentBands();
+        std::array<float, numBands> shortWidthDb = absentBands();
+        float shortTruePeakDbtp     { -100.f };
+        float shortPlrDb            { kAbsent };
 
         std::array<float, maxResonances> resonanceFreqHz {};
         std::array<float, maxResonances> resonanceQ      {};
@@ -192,6 +206,7 @@ public:
             s.p50RmsDb[i]     = p50RmsDb[i].load     (std::memory_order_relaxed);
             s.p95RmsDb[i]     = p95RmsDb[i].load     (std::memory_order_relaxed);
             s.widthDb[i]      = widthDb[i].load      (std::memory_order_relaxed);
+            s.shortWidthDb[i] = shortWidthDb[i].load (std::memory_order_relaxed);
             s.shortRmsDbL[i]  = shortRmsDbL[i].load  (std::memory_order_relaxed);
             s.shortRmsDbR[i]  = shortRmsDbR[i].load  (std::memory_order_relaxed);
         }
@@ -214,6 +229,8 @@ public:
         s.truePeakDbtp   = truePeakDbtp   .load (std::memory_order_relaxed);
         s.plrDb          = plrDb          .load (std::memory_order_relaxed);
         s.integratedSeconds = integratedSeconds.load (std::memory_order_relaxed);
+        s.shortTruePeakDbtp = shortTruePeakDbtp.load (std::memory_order_relaxed);
+        s.shortPlrDb        = shortPlrDb       .load (std::memory_order_relaxed);
 
         for (int i = 0; i < maxResonances; ++i)
         {

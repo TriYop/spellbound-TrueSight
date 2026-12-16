@@ -71,7 +71,8 @@ public:
     std::string getLanguageState() const { return kLanguages[language_.load(std::memory_order_relaxed)]; }
     // UI pick: unlike a host parameter write, never taken for a restore echo.
     void selectPreset(int index) noexcept { selection_.select(index); }
-    // Published by the UI, which computes the score; -1 = none. The UI must
+    // Published by the UI, which computes the score; -1 = none. It is the live
+    // (3 s) score, not the stable one, and holds its last value during silence. The UI must
     // write -1 when it closes. Lock-free.
     void setScoreOverall(float score) noexcept { scoreOverall_.store(score, std::memory_order_relaxed); }
     bool isCurrentlyPlaying() const noexcept { return isPlaying_.load(std::memory_order_relaxed); }

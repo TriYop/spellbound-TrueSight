@@ -13,7 +13,7 @@
 #include <vector>
 
 inline constexpr std::size_t kMaxAdviceLines = 6;
-// Integrated audio (AnalysisResult::integratedSeconds) before the stable score shows.
+// Integrated audio (integratedSeconds and secondsSinceReset) before the stable score shows.
 inline constexpr float kStableScoreSeconds = 30.f;
 
 struct AdvicePanelModel
@@ -32,9 +32,12 @@ AdvicePanelModel buildAdvicePanelModel (const audioplugins::common::analysis::An
                                         const audioplugins::common::analysis::PresetData*,
                                         audioplugins::common::analysis::Language);
 
-// From the live measurements: score and axes on the 3 s window (loudness,
-// width and PLR are integrated), lines and stableScore on the integrated
-// levels; stableScore once integratedSeconds >= kStableScoreSeconds.
+// From the live measurements: score and axes on the 3 s window (tonal, width,
+// PLR; loudness and LRA integrated, see buildScoreSnapshot()), lines and
+// stableScore on the integrated values; stableScore once both
+// integratedSeconds and secondsSinceReset reach kStableScoreSeconds.
+// The 3 s band meters only run while there is signal, so during silence the
+// live score holds its last value instead of falling.
 AdvicePanelModel buildAdvicePanelModel (const AnalysisResult::Snapshot&,
                                         const audioplugins::common::analysis::PresetData*,
                                         audioplugins::common::analysis::Language);

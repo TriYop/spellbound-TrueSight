@@ -198,7 +198,7 @@ static AnalysisResult::Snapshot measuredLike(const PresetData& p)
     {
         r.avgRmsDbL[i] = r.avgRmsDbR[i] = p.bandRmsDb[i];
         r.shortRmsDbL[i] = r.shortRmsDbR[i] = p.bandRmsDb[i];
-        r.widthDb[i] = *p.bandWidthDb[i];
+        r.widthDb[i] = r.shortWidthDb[i] = *p.bandWidthDb[i];
     }
     r.avgOverallRmsDbL = r.avgOverallRmsDbR = p.overallRmsDb;
     r.shortOverallRmsDbL = r.shortOverallRmsDbR = p.overallRmsDb;
@@ -206,7 +206,7 @@ static AnalysisResult::Snapshot measuredLike(const PresetData& p)
     r.peakOverallDbL = r.peakOverallDbR = p.overallRmsDb + 3.f;
     r.integratedLufs = *p.integratedLufs;
     r.shortTermLufs = *p.integratedLufs;
-    r.plrDb = *p.plrDb;
+    r.plrDb = r.shortPlrDb = *p.plrDb;
     r.truePeakDbtp = *p.truePeakDbtp;
     r.lraLu = *p.lraLu;
     r.integratedSeconds = 5.f;
@@ -219,13 +219,26 @@ static void stable_score_waits_for_30s_of_integrated_audio()
     const PresetData p = v2Preset();
     auto r = measuredLike(p);
     r.integratedSeconds = 29.9f;
-    r.secondsSinceReset = 100.f;   // not the counter that matters
+    r.secondsSinceReset = 100.f;
     CHECK(! buildAdvicePanelModel(r, &p, Language::En).stableScore);
     r.integratedSeconds = 30.f;
-    r.secondsSinceReset = 1.f;
+    r.secondsSinceReset = 30.f;
     const auto m = buildAdvicePanelModel(r, &p, Language::En);
     CHECK(m.stableScore && near(*m.stableScore, 100.f, 1e-3f));
     CHECK(m.score && near(*m.score, 100.f, 1e-3f));
+}
+
+// A gap in the song restarts the band averages (signal gate -> resetPeaks()) while
+// integratedSeconds keeps counting: the stable score waits for 30 s of band data too.
+static void gap_restarts_band_averages()
+{
+    const PresetData p = v2Preset();
+    auto r = measuredLike(p);
+    r.integratedSeconds = 120.f;
+    r.secondsSinceReset = 5.f;
+    const auto m = buildAdvicePanelModel(r, &p, Language::En);
+    CHECK(! m.stableScore);
+    CHECK_MSG(m.score.has_value(), "the live score does not wait");
 }
 
 static void live_score_follows_short_term_and_advice_the_integrated_levels()
@@ -233,6 +246,7 @@ static void live_score_follows_short_term_and_advice_the_integrated_levels()
     const PresetData p = v2Preset();
     auto r = measuredLike(p);
     r.integratedSeconds = 60.f;
+    r.secondsSinceReset = 60.f;
     r.shortRmsDbL[2] += 6.f; r.shortRmsDbR[2] += 6.f;   // the last 3 s drifted
     const auto m = buildAdvicePanelModel(r, &p, Language::En);
     CHECK(m.score && *m.score < 100.f);
@@ -242,6 +256,20 @@ static void live_score_follows_short_term_and_advice_the_integrated_levels()
     r.avgRmsDbL[2] += 6.f; r.avgRmsDbR[2] += 6.f;
     const auto m2 = buildAdvicePanelModel(r, &p, Language::En);
     CHECK(m2.lines.size() == 1);
+}
+
+static void live_score_uses_short_term_width_and_plr()
+{
+    const PresetData p = v2Preset();
+    auto r = measuredLike(p);
+    r.integratedSeconds = r.secondsSinceReset = 60.f;
+    r.shortWidthDb.fill(4.f);    // the last 3 s are much wider
+    r.shortPlrDb = 3.f;          // and more squashed
+    const auto m = buildAdvicePanelModel(r, &p, Language::En);
+    CHECK(m.axisScores[1] && *m.axisScores[1] < 50.f);
+    CHECK(m.axisScores[2] && *m.axisScores[2] < 50.f);
+    CHECK(m.stableScore && near(*m.stableScore, 100.f, 1e-3f));
+    CHECK_MSG(m.lines.empty(), "advice stays on the integrated values");
 }
 
 static void measured_overload_without_preset_or_signal()
@@ -298,6 +326,8 @@ int main()
     silent_snapshot_gives_no_score();
     newer_minor_preset_is_flagged();
     stable_score_waits_for_30s_of_integrated_audio();
+    gap_restarts_band_averages();
+    live_score_uses_short_term_width_and_plr();
     live_score_follows_short_term_and_advice_the_integrated_levels();
     measured_overload_without_preset_or_signal();
     language_state_wins_over_locale();

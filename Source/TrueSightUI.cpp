@@ -76,7 +76,7 @@ TrueSightUI::TrueSightUI()
     fPresetSelector->onIndexSelected = [this](int index)
     {
         fPluginPtr->selectPreset(index);
-        setParameterValue(kParameterPresetIndex, static_cast<float>(index));   // notify host
+        notifyHostPresetIndex(index);
     };
 
     fRescanButton = std::make_unique<Button>(this);
@@ -84,8 +84,12 @@ TrueSightUI::TrueSightUI()
     fRescanButton->setSize(static_cast<uint>(kRescanW), static_cast<uint>(kPresetBarH));
     fRescanButton->onClick = [this]
     {
+        const int before = fPluginPtr->getSelectedPresetIndex();
         fPluginPtr->rescanPresets();   // keeps the selection by name
         syncPresetSelector();
+        // The same preset may now sit at another index: keep the host's value in step.
+        if (const auto index = presetIndexToNotify(before, fPluginPtr->getSelectedPresetIndex()))
+            notifyHostPresetIndex(*index);
     };
 
     fResetButton = std::make_unique<Button>(this);
@@ -141,6 +145,13 @@ void TrueSightUI::stateChanged(const char* key, const char* value)
         fLanguageState = value != nullptr ? value : "";
         applyLanguage();
     }
+}
+
+void TrueSightUI::notifyHostPresetIndex(const int index)
+{
+    editParameter(kParameterPresetIndex, true);
+    setParameterValue(kParameterPresetIndex, static_cast<float>(index));
+    editParameter(kParameterPresetIndex, false);
 }
 
 void TrueSightUI::applyLanguage()
@@ -205,7 +216,8 @@ void TrueSightUI::uiIdle()
     fSpectrumMeter->setLevels(levelsL.data(), levelsR.data());
     fSpectrumMeter->setReferences(refs.data());
 
-    // Score, axes, advice lines and status: all computed by the model.
+    // Score, axes, advice lines and status: all computed by the model. The score
+    // output publishes the live (3 s) score, which holds during silence.
     const AdvicePanelModel model = buildAdvicePanelModel(snap, preset, fLanguage);
     fPluginPtr->setScoreOverall(model.score.value_or(-1.f));
     fAdvicePanel->setProximity(model, adviceLabels(fLanguage));

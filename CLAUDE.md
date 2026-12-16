@@ -226,7 +226,8 @@ run()
                       │  buildResonancePeaks() → MasteringAdvicePanel::update()
                       └─ buildAdvicePanelModel() (Analysis/AdvicePanelModel:
                          computeProximity + deriveTextAdvice, live 3 s score,
-                         stable score after 30 s integrated, <= 6 lines, status)
+                         stable score after 30 s integrated, <= 6 lines, status;
+                         3 s meters: AnalyserEngine + Analysis/ShortTermMeters.h)
                          → MasteringAdvicePanel::setProximity() and
                          setScoreOverall() (the score output; -1 on UI close)
 ```
@@ -237,7 +238,13 @@ run()
 DAW-facing selector. Six output parameters follow it (momentary / short-term /
 integrated LUFS, true peak, correlation, score); append only, so the selector
 stays at index 0. The score is -1 until the UI publishes one through
-`setScoreOverall()`, and whenever no preset is selected. The DPF states are `zoom`, `preset` (name, wins over the
+`setScoreOverall()`, and whenever no preset is selected. It publishes the live
+score (3 s window for tonal balance, width and PLR; integrated loudness and
+LRA), not the stable one; the 3 s band meters only run while there is signal,
+so during silence the live score holds its last value rather than falling. The
+stable score (integrated values) shows once both `integratedSeconds` and
+`secondsSinceReset` reach 30 s. After a Rescan that moves the selected preset to
+another index, the UI reports the new index to the host. The DPF states are `zoom`, `preset` (name, wins over the
 restored index; a missing preset means "no preset") and `lang` ("fr"/"en",
 empty = follow the locale: LC_ALL, LC_MESSAGES, then LANG). `TrueSightUI` mirrors the plugin's actual selection in `uiIdle()`.
 Each preset defines the targets `deriveAdvice()` compares the live analysis

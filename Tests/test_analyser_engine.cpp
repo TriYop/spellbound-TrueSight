@@ -247,6 +247,63 @@ void short_term_levels_follow_a_3s_window()
     CHECK (AnalysisResult::Snapshot {}.shortRmsDbL[0] == -100.f);
 }
 
+// Live score inputs: 3 s Side/Mid width per band, 3 s true-peak hold and the
+// short-term PLR built from it.
+void short_term_width_follows_the_last_3s()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    CHECK (AnalysisResult::Snapshot {}.shortWidthDb[3] == AnalysisResult::kAbsent);
+    IndependentNoise noise;
+    feed (engine, 10.0, [&] (int f, float& l, float& r) { noise (f, l, r); r = l; });   // dual mono
+    for (float w : engine.result.read().shortWidthDb)
+        CHECK_MSG (near (w, -60.f, 0.5f), ("short width mono " + std::to_string (w)).c_str());
+
+    feed (engine, 10.0, noise);   // independent channels: wide
+    const auto s = engine.result.read();
+    for (size_t i = 2; i <= 4; ++i)
+    {
+        CHECK_MSG (s.shortWidthDb[i] > -3.f, ("short width " + std::to_string (s.shortWidthDb[i])).c_str());
+        CHECK_MSG (s.shortWidthDb[i] > s.widthDb[i] + 1.f, "integrated width still remembers the mono half");
+    }
+    engine.resetIntegrated();
+    CHECK_MSG (engine.result.read().shortWidthDb[3] != AnalysisResult::kAbsent,
+               "the 3 s window slides, it does not follow resetIntegrated()");
+}
+
+void short_term_true_peak_holds_3s_and_gives_short_plr()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    CHECK (AnalysisResult::Snapshot {}.shortPlrDb == AnalysisResult::kAbsent);
+    CHECK (AnalysisResult::Snapshot {}.shortTruePeakDbtp == -100.f);
+    const auto sineAt = [] (float peakDb)
+    {
+        return [peakDb] (int frame, float& l, float& r)
+        {
+            l = r = std::pow (10.f, peakDb / 20.f)
+                  * static_cast<float> (std::sin (2.0 * 3.14159265358979323846 * 1000.0 * frame / kSampleRate));
+        };
+    };
+    feed (engine, 6.0, sineAt (-3.f));
+    feed (engine, 1.0, sineAt (-9.f));
+    auto s = engine.result.read();
+    CHECK_MSG (near (s.shortTruePeakDbtp, -3.f, 0.3f), ("held peak " + std::to_string (s.shortTruePeakDbtp)).c_str());
+
+    feed (engine, 3.5, sineAt (-9.f));
+    s = engine.result.read();
+    CHECK_MSG (near (s.shortTruePeakDbtp, -9.f, 0.3f), ("released peak " + std::to_string (s.shortTruePeakDbtp)).c_str());
+    CHECK_MSG (near (s.shortPlrDb, s.shortTruePeakDbtp - s.shortTermLufs, 0.01f), "short PLR = 3 s peak - short-term LUFS");
+    CHECK_MSG (near (s.shortPlrDb, 0.f, 0.6f), ("short plr " + std::to_string (s.shortPlrDb)).c_str());
+    // Integrated: peak -3 dBTP vs ~-4.7 LUFS over both parts (-9 dB stays above the relative gate).
+    CHECK_MSG (s.plrDb > s.shortPlrDb + 1.f, ("integrated plr keeps the loud peak " + std::to_string (s.plrDb)).c_str());
+
+    engine.resetIntegrated();
+    s = engine.result.read();
+    CHECK (s.shortTruePeakDbtp == -100.f);
+    CHECK (s.shortPlrDb == AnalysisResult::kAbsent);
+}
+
 void process_does_not_allocate()
 {
     AnalyserEngine engine;
@@ -343,6 +400,8 @@ int main()
     process_does_not_allocate();
     integrated_overall_level_is_the_broadband_rms_since_reset_peaks();
     short_term_levels_follow_a_3s_window();
+    short_term_width_follows_the_last_3s();
+    short_term_true_peak_holds_3s_and_gives_short_plr();
 
     TEST_SUMMARY();
 }

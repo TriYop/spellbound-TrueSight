@@ -1,6 +1,7 @@
 #include "AdvicePanelModel.h"
 #include "AdviceAdapter.h"
 #include "audioplugins/common/analysis/ProximityScore.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -57,7 +58,9 @@ AdvicePanelModel buildAdvicePanelModel (const AnalysisResult::Snapshot& snap, co
                                         const an::Language lang)
 {
     AdvicePanelModel m = buildAdvicePanelModel (buildScoreSnapshot (snap, ScoreWindow::Integrated), preset, lang);
-    if (m.score && snap.integratedSeconds >= kStableScoreSeconds)
+    // Both windows must hold 30 s: a gap in the song restarts the band averages
+    // (signal gate -> resetPeaks()) while integratedSeconds keeps counting.
+    if (m.score && std::min (snap.integratedSeconds, snap.secondsSinceReset) >= kStableScoreSeconds)
         m.stableScore = m.score;
 
     const AdvicePanelModel live = buildAdvicePanelModel (buildScoreSnapshot (snap, ScoreWindow::ShortTerm), preset, lang);

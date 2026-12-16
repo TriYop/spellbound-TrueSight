@@ -20,6 +20,7 @@ void AnalyserEngine::prepare (double sampleRate, int maxBlockSize, int numChanne
 
     sampleRate_ = sampleRate;
     loudness_.prepare (sampleRate);
+    shortPeak_.prepare (sampleRate);
     resonance_.prepare (sampleRate);
 
     reset();
@@ -37,6 +38,8 @@ void AnalyserEngine::reset()
     shortPowL_.fill (0.f);
     shortPowR_.fill (0.f);
     shortOverallPowL_ = shortOverallPowR_ = 0.f;
+    for (auto& w : shortWidth_) w.reset();
+    for (auto& a : result.shortWidthDb) a.store (AnalysisResult::kAbsent, std::memory_order_relaxed);
     intBandSumL2_.fill (0.0);
     intBandSumR2_.fill (0.0);
     intBandBlockCount_ = 0;
@@ -49,6 +52,7 @@ void AnalyserEngine::reset()
 void AnalyserEngine::resetIntegrated()
 {
     loudness_.reset();
+    shortPeak_.reset();
     integratedSamples_ = 0;
     publishLoudness();
 
@@ -72,6 +76,13 @@ void AnalyserEngine::publishLoudness() noexcept
     result.plrDb.store (audioplugins::common::analysis::plrDb (truePeak, integrated)
                             .value_or (AnalysisResult::kAbsent),
                         std::memory_order_relaxed);
+
+    // Live PLR: 3 s peak hold against the 3 s short-term loudness.
+    const float shortPeak = shortPeak_.peakDbtp();
+    result.shortTruePeakDbtp.store (shortPeak, std::memory_order_relaxed);
+    result.shortPlrDb.store (audioplugins::common::analysis::plrDb (shortPeak, loudness_.shortTermLufs())
+                                 .value_or (AnalysisResult::kAbsent),
+                             std::memory_order_relaxed);
 }
 
 void AnalyserEngine::resetPeaks()
@@ -117,6 +128,7 @@ void AnalyserEngine::processLoudness (const float* const* channelData, int numCh
         return;
 
     loudness_.processBlock (channelData[0], channelData[1], numSamples);
+    shortPeak_.process (channelData[0], channelData[1], numSamples);
     integratedSamples_ += static_cast<uint64_t> (numSamples);
     publishLoudness();
 }
@@ -266,6 +278,10 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
         width_[i].addBlock (bandL, bandR, nSamples);
         result.widthDb[i].store (width_[i].widthDb().value_or (AnalysisResult::kAbsent),
                                  std::memory_order_relaxed);
+
+        shortWidth_[i].addBlock (bandL, bandR, nSamples, shortAlpha);
+        result.shortWidthDb[i].store (shortWidth_[i].widthDb().value_or (AnalysisResult::kAbsent),
+                                      std::memory_order_relaxed);
     }
 
     ++intBandBlockCount_;

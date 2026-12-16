@@ -191,8 +191,17 @@ static void view_pairs_the_index_with_the_bound_list()
     CHECK (v.index == 1 && (*v.list)[1].name == "Charlie");
 }
 
+static void host_is_told_only_about_a_real_index_change()
+{
+    CHECK (! presetIndexToNotify (2, 2));
+    CHECK (! presetIndexToNotify (2, -1));    // "no preset" has no parameter value
+    CHECK (presetIndexToNotify (2, 1) == 1);
+    CHECK (presetIndexToNotify (-1, 0) == 0);
+}
+
 int main()
 {
+    host_is_told_only_about_a_real_index_change();
     view_pairs_the_index_with_the_bound_list();
     shrunk_library_is_safe_before_resync();
     resync_follows_the_name_not_the_index();

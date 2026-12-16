@@ -23,12 +23,14 @@ static AnalysisResult::Snapshot measuredSnapshot()
     snap.truePeakDbtp   = -1.f;
     snap.plrDb          = 13.f;
     snap.lraLu          = 7.f;
+    snap.shortPlrDb     = 6.f;
     for (int i = 0; i < AnalysisResult::numBands; ++i)
     {
         const auto b = static_cast<size_t>(i);
         snap.widthDb[b]   = -10.f + static_cast<float>(i);
         snap.avgRmsDbL[b] = -20.f - static_cast<float>(i); snap.avgRmsDbR[b] = -22.f - static_cast<float>(i);
         snap.shortRmsDbL[b] = -30.f; snap.shortRmsDbR[b] = -32.f;
+        snap.shortWidthDb[b] = -20.f + static_cast<float>(i);
     }
     snap.overallRmsDbL = -50.f;      snap.overallRmsDbR = -50.f;       // 100 ms
     snap.shortOverallRmsDbL = -16.f; snap.shortOverallRmsDbR = -18.f;  // 3 s
@@ -76,9 +78,17 @@ static void score_snapshot_short_term_uses_3s_levels()
     for (const auto& band : s.bands) CHECK(band.avgRmsDb == -31.f);
     CHECK(s.overallAvgDb == -17.f);
     CHECK(s.integratedLufs && *s.integratedLufs == -14.f);   // loudness axis: integrated
-    CHECK(s.plrDb && *s.plrDb == 13.f);
-    CHECK(s.bands[0].widthDb && *s.bands[0].widthDb == -10.f);
-    CHECK(s.lraLu == 7.f);
+    CHECK_MSG(s.plrDb && *s.plrDb == 6.f, "short-term PLR");
+    CHECK_MSG(s.bands[0].widthDb && *s.bands[0].widthDb == -20.f, "3 s width");
+    CHECK(s.bands[6].widthDb && *s.bands[6].widthDb == -14.f);
+    CHECK_MSG(s.lraLu == 7.f, "LRA stays integrated");
+
+    AnalysisResult::Snapshot silent = measuredSnapshot();
+    silent.shortPlrDb = AnalysisResult::kAbsent;
+    silent.shortWidthDb[2] = AnalysisResult::kAbsent;
+    const AnalysisSnapshot a = buildScoreSnapshot(silent, ScoreWindow::ShortTerm);
+    CHECK(! a.plrDb);
+    CHECK(! a.bands[2].widthDb);
 }
 
 static void score_snapshot_integrated_uses_average_levels()
@@ -88,6 +98,8 @@ static void score_snapshot_integrated_uses_average_levels()
     CHECK(s.bands[3].avgRmsDb == -24.f);
     CHECK(s.overallAvgDb == -12.f);
     CHECK(s.integratedLufs && *s.integratedLufs == -14.f);
+    CHECK_MSG(s.plrDb && *s.plrDb == 13.f, "integrated PLR");
+    CHECK_MSG(s.bands[0].widthDb && *s.bands[0].widthDb == -10.f, "integrated width");
 }
 
 // The neutral 12 LU only suits deriveAdvice: the score must ignore an unready LRA.

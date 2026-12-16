@@ -8,6 +8,7 @@
 #include "QuantileHistogram.h"
 #include "LoudnessAnalyser.h"
 #include "ResonanceWorker.h"
+#include "ShortTermMeters.h"
 
 // Splits the stereo input into 7 frequency bands using
 // common::dsp::SevenBandSplitter (Linkwitz-Riley crossovers), then computes
@@ -100,6 +101,10 @@ private:
 
     // Per-band side/mid energy since last resetIntegrated()
     std::array<audioplugins::common::analysis::StereoWidthAccumulator, BandConfig::numBands> width_;
+    // ... and on the 3 s window (live score); reset only by reset().
+    std::array<ShortTermWidth, BandConfig::numBands> shortWidth_;
+    // 3 s true-peak hold for the short-term PLR (live score).
+    ShortTermTruePeak shortPeak_;
 
     double   sampleRate_        { 44100.0 };
     uint64_t samplesSinceReset_ { 0 };

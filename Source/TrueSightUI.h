@@ -39,6 +39,8 @@ private:
     const audioplugins::common::analysis::PresetData* syncPresetSelector();
     void showMessage(Message message, const AdvicePanelModel& model);
     void applyLanguage();
+    // A host-visible preset index change, wrapped in a begin/end edit gesture.
+    void notifyHostPresetIndex(int index);
 
     TrueSightPluginAdapter* const fPluginPtr;
 

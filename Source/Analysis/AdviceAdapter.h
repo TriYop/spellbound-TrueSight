@@ -28,10 +28,13 @@ enum class ScoreWindow
     Integrated   // "stable" score: levels since the last resetPeaks()
 };
 
-// Snapshot for computeProximity()/deriveTextAdvice(). Width, PLR and loudness
-// are always the integrated values (the only ones measured); the tonal levels
-// come from `window`. Unlike buildAnalysisSnapshot(), an LRA that is not ready
-// yet is NaN (ignored by the score), not the neutral 12 LU deriveAdvice() needs.
+// Snapshot for computeProximity()/deriveTextAdvice(). ShortTerm (live score):
+// 3 s band/broadband levels, 3 s width per band, short-term PLR (3 s true-peak
+// hold - short-term LUFS). Integrated (stable score, advice lines): levels since
+// resetPeaks(), width/PLR since resetIntegrated(). Loudness is the integrated
+// LUFS and LRA the integrated LRA in both (see the .cpp). Unlike
+// buildAnalysisSnapshot(), an LRA that is not ready yet is NaN (ignored by the
+// score), not the neutral 12 LU deriveAdvice() needs.
 audioplugins::common::analysis::AnalysisSnapshot buildScoreSnapshot (
     const AnalysisResult::Snapshot& snap, ScoreWindow window);
 
