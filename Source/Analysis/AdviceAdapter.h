@@ -15,8 +15,25 @@
 // AudioPluginsCommon's AnalysisSnapshot, reproducing this UI's existing
 // warm-up behavior (see this file's .cpp for the exact rationale) at the
 // boundary rather than inside Common's deriveAdvice().
+// Also carries the loudness fields (integrated/short-term LUFS, PLR, true
+// peak) and per-band width, left nullopt at their floor/absent markers or
+// when non-finite: Common would score a floor as a real reading.
 audioplugins::common::analysis::AnalysisSnapshot buildAnalysisSnapshot (
     const AnalysisResult::Snapshot& snap, float warmupSec);
+
+// Measurement windows for the proximity score (see buildScoreSnapshot()).
+enum class ScoreWindow
+{
+    ShortTerm,   // live score: 3 s band/broadband levels
+    Integrated   // "stable" score: levels since the last resetPeaks()
+};
+
+// Snapshot for computeProximity()/deriveTextAdvice(). Width, PLR and loudness
+// are always the integrated values (the only ones measured); the tonal levels
+// come from `window`. Unlike buildAnalysisSnapshot(), an LRA that is not ready
+// yet is NaN (ignored by the score), not the neutral 12 LU deriveAdvice() needs.
+audioplugins::common::analysis::AnalysisSnapshot buildScoreSnapshot (
+    const AnalysisResult::Snapshot& snap, ScoreWindow window);
 
 // deriveAdvice() deliberately leaves AdviceSet::resonances empty -- callers
 // wire in their own resonance data. TrueSight already has its own live

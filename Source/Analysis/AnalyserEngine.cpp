@@ -34,6 +34,9 @@ void AnalyserEngine::reset()
     smoothCorr_.fill   (1.f);
     smoothCrestL_.fill (1.f);
     smoothCrestR_.fill (1.f);
+    shortPowL_.fill (0.f);
+    shortPowR_.fill (0.f);
+    shortOverallPowL_ = shortOverallPowR_ = 0.f;
     intBandSumL2_.fill (0.0);
     intBandSumR2_.fill (0.0);
     intBandBlockCount_ = 0;
@@ -92,6 +95,8 @@ void AnalyserEngine::resetPeaks()
     for (auto& a : result.peakRmsDbR) a.store (-100.f, std::memory_order_relaxed);
     result.peakOverallDbL       .store (-100.f, std::memory_order_relaxed);
     result.peakOverallDbR       .store (-100.f, std::memory_order_relaxed);
+    result.avgOverallRmsDbL     .store (-100.f, std::memory_order_relaxed);
+    result.avgOverallRmsDbR     .store (-100.f, std::memory_order_relaxed);
     result.integratedCorrelation.store (1.f,    std::memory_order_relaxed);
     result.secondsSinceReset    .store (0.f,    std::memory_order_relaxed);
 
@@ -131,6 +136,10 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
     if (nSamples == 0 || nChannels < 2)
         return;
 
+    // 3 s window, exact for this block's length.
+    const float shortAlpha = static_cast<float> (std::exp (-nSamples / (kShortTermSeconds * sampleRate_)));
+    const auto powToDb = [] (float pow) { return pow > 1e-14f ? 10.f * std::log10 (pow) : -100.f; };
+
     // Captures smooth/peak state by reference for use in the store lambda below.
     auto storeBand = [&] (size_t i, const float* L, const float* R)
     {
@@ -150,6 +159,11 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
         const float crestR = rmsR > 1e-7f ? peakR / rmsR : 1.f;
         smoothCrestL_[i] = crestAlpha_ * smoothCrestL_[i] + (1.f - crestAlpha_) * crestL;
         smoothCrestR_[i] = crestAlpha_ * smoothCrestR_[i] + (1.f - crestAlpha_) * crestR;
+
+        shortPowL_[i] = shortAlpha * shortPowL_[i] + (1.f - shortAlpha) * rmsL * rmsL;
+        shortPowR_[i] = shortAlpha * shortPowR_[i] + (1.f - shortAlpha) * rmsR * rmsR;
+        result.shortRmsDbL[i].store (powToDb (shortPowL_[i]), std::memory_order_relaxed);
+        result.shortRmsDbR[i].store (powToDb (shortPowR_[i]), std::memory_order_relaxed);
 
         if (smoothRmsL_[i] > peakRmsLinL_[i]) peakRmsLinL_[i] = smoothRmsL_[i];
         if (smoothRmsR_[i] > peakRmsLinR_[i]) peakRmsLinR_[i] = smoothRmsR_[i];
@@ -202,6 +216,11 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
         smoothOverallR_    = rmsAlpha_  * smoothOverallR_    + (1.f - rmsAlpha_)  * rawR;
         smoothOverallCorr_ = corrAlpha_ * smoothOverallCorr_ + (1.f - corrAlpha_) * rawCorr;
 
+        shortOverallPowL_ = shortAlpha * shortOverallPowL_ + (1.f - shortAlpha) * rawL * rawL;
+        shortOverallPowR_ = shortAlpha * shortOverallPowR_ + (1.f - shortAlpha) * rawR * rawR;
+        result.shortOverallRmsDbL.store (powToDb (shortOverallPowL_), std::memory_order_relaxed);
+        result.shortOverallRmsDbR.store (powToDb (shortOverallPowR_), std::memory_order_relaxed);
+
         if (smoothOverallL_ > peakOverallLinL_) peakOverallLinL_ = smoothOverallL_;
         if (smoothOverallR_ > peakOverallLinR_) peakOverallLinR_ = smoothOverallR_;
 
@@ -252,6 +271,10 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
     ++intBandBlockCount_;
 
     samplesSinceReset_ += static_cast<uint64_t> (nSamples);
+    // Broadband mean square since resetPeaks(), from the correlation sums.
+    const double n = static_cast<double> (samplesSinceReset_);
+    result.avgOverallRmsDbL.store (powToDb (static_cast<float> (intSumL2_ / n)), std::memory_order_relaxed);
+    result.avgOverallRmsDbR.store (powToDb (static_cast<float> (intSumR2_ / n)), std::memory_order_relaxed);
     result.secondsSinceReset.store (
         static_cast<float> (static_cast<double> (samplesSinceReset_) / sampleRate_),
         std::memory_order_relaxed);

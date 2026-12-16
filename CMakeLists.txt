@@ -105,6 +105,7 @@ dpf_add_plugin(TrueSight
     UI_TYPE opengl
     FILES_COMMON
         Source/Analysis/AdviceAdapter.cpp
+        Source/Analysis/AdvicePanelModel.cpp
         Source/Presets/PresetManager.cpp
     FILES_DSP
         Source/TrueSightPluginAdapter.cpp

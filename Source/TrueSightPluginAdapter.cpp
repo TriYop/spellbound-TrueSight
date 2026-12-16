@@ -12,7 +12,6 @@ namespace {
 namespace ZoomState = audioplugins::common::hui::ZoomState;
 constexpr const char* kPresetStateKey = "preset";
 constexpr const char* kLangStateKey   = "lang";
-constexpr const char* kLanguages[]    = { "", "fr", "en" };
 
 // The six output parameters, in enum order from kParameterLufsM. def is the
 // "nothing measured" value, also published instead of NaN/inf.
@@ -183,6 +182,13 @@ void TrueSightPluginAdapter::run(const float** inputs, float** outputs, uint32_t
 
     if (outputs[0] != inputs[0]) std::memcpy(outputs[0], inputs[0], sizeof(float) * frames);
     if (outputs[1] != inputs[1]) std::memcpy(outputs[1], inputs[1], sizeof(float) * frames);
+
+    // Manual reset from the UI.
+    if (resetRequested_.exchange(false, std::memory_order_relaxed))
+    {
+        analyser_.resetPeaks();
+        analyser_.resetIntegrated();
+    }
 
     // Loudness and true peak restart when the host transport starts, and see
     // every block so momentary/short-term fall back during silence.

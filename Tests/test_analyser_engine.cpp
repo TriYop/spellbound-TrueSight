@@ -208,6 +208,45 @@ void default_snapshot_has_absent_width()
     for (float w : AnalysisResult::Snapshot {}.widthDb) CHECK (w == -1000.f);
 }
 
+void integrated_overall_level_is_the_broadband_rms_since_reset_peaks()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    feed (engine, 4.0, sineMinus23);   // -23 dBFS peak sine: RMS -26.03 dBFS
+    const auto s = engine.result.read();
+    CHECK_MSG (near (s.avgOverallRmsDbL, -26.03f, 0.1f), ("avg overall L " + std::to_string (s.avgOverallRmsDbL)).c_str());
+    CHECK_MSG (near (s.avgOverallRmsDbR, -26.03f, 0.1f), ("avg overall R " + std::to_string (s.avgOverallRmsDbR)).c_str());
+    engine.resetPeaks();
+    CHECK (engine.result.read().avgOverallRmsDbL == -100.f);
+    CHECK (AnalysisResult::Snapshot {}.avgOverallRmsDbL == -100.f);
+}
+
+// 3 s exponential window on block power, broadband and per band.
+void short_term_levels_follow_a_3s_window()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    IndependentNoise loud;
+    feed (engine, 10.0, loud);
+    const auto steady = engine.result.read();
+    for (size_t i = 1; i <= 5; ++i)
+    {
+        const float shortDb = 0.5f * (steady.shortRmsDbL[i] + steady.shortRmsDbR[i]);
+        const float avgDb   = 0.5f * (steady.avgRmsDbL[i] + steady.avgRmsDbR[i]);
+        CHECK_MSG (near (shortDb, avgDb, 0.5f), ("band " + std::to_string (i) + " short " + std::to_string (shortDb)
+                                                  + " avg " + std::to_string (avgDb)).c_str());
+    }
+
+    IndependentNoise quiet;
+    feed (engine, 3.0, [&] (int f, float& l, float& r) { quiet (f, l, r); l *= 0.1f; r *= 0.1f; });
+    const auto after = engine.result.read();
+    // One time constant after a -20 dB step: 10*log10(e^-1 + 0.01*(1 - e^-1)) = -4.27 dB.
+    const float drop = after.shortOverallRmsDbL - steady.shortOverallRmsDbL;
+    CHECK_MSG (near (drop, -4.27f, 0.5f), ("short-term drop " + std::to_string (drop)).c_str());
+    CHECK (AnalysisResult::Snapshot {}.shortOverallRmsDbL == -100.f);
+    CHECK (AnalysisResult::Snapshot {}.shortRmsDbL[0] == -100.f);
+}
+
 void process_does_not_allocate()
 {
     AnalyserEngine engine;
@@ -302,6 +341,8 @@ int main()
     process_alone_does_not_feed_loudness();
     default_snapshot_has_absent_width();
     process_does_not_allocate();
+    integrated_overall_level_is_the_broadband_rms_since_reset_peaks();
+    short_term_levels_follow_a_3s_window();
 
     TEST_SUMMARY();
 }

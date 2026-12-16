@@ -12,6 +12,93 @@
 #include "test_runner.h"
 #include <cmath>
 
+
+using audioplugins::common::analysis::AnalysisSnapshot;
+
+static AnalysisResult::Snapshot measuredSnapshot()
+{
+    AnalysisResult::Snapshot snap{};
+    snap.integratedLufs = -14.f;
+    snap.shortTermLufs  = -12.5f;
+    snap.truePeakDbtp   = -1.f;
+    snap.plrDb          = 13.f;
+    snap.lraLu          = 7.f;
+    for (int i = 0; i < AnalysisResult::numBands; ++i)
+    {
+        const auto b = static_cast<size_t>(i);
+        snap.widthDb[b]   = -10.f + static_cast<float>(i);
+        snap.avgRmsDbL[b] = -20.f - static_cast<float>(i); snap.avgRmsDbR[b] = -22.f - static_cast<float>(i);
+        snap.shortRmsDbL[b] = -30.f; snap.shortRmsDbR[b] = -32.f;
+    }
+    snap.overallRmsDbL = -50.f;      snap.overallRmsDbR = -50.f;       // 100 ms
+    snap.shortOverallRmsDbL = -16.f; snap.shortOverallRmsDbR = -18.f;  // 3 s
+    snap.avgOverallRmsDbL = -11.f;   snap.avgOverallRmsDbR = -13.f;    // since resetPeaks
+    return snap;
+}
+
+static void snapshot_contains_new_fields()
+{
+    const AnalysisSnapshot s = buildAnalysisSnapshot(measuredSnapshot(), 8.f);
+    CHECK(s.integratedLufs && *s.integratedLufs == -14.f);
+    CHECK(s.shortTermLufs && *s.shortTermLufs == -12.5f);
+    CHECK(s.truePeakDbtp && *s.truePeakDbtp == -1.f);
+    CHECK(s.plrDb && *s.plrDb == 13.f);
+    for (int i = 0; i < AnalysisResult::numBands; ++i)
+        CHECK(s.bands[static_cast<size_t>(i)].widthDb
+              && *s.bands[static_cast<size_t>(i)].widthDb == -10.f + static_cast<float>(i));
+    CHECK_MSG(s.lraLu == 7.f, "deriveAdvice keeps the measured LRA");
+}
+
+// Floor/absent markers must become nullopt: Common scores the floors as real readings.
+static void silent_snapshot_leaves_new_fields_absent()
+{
+    const AnalysisSnapshot s = buildAnalysisSnapshot(AnalysisResult::Snapshot{}, 8.f);
+    CHECK(! s.integratedLufs);
+    CHECK(! s.shortTermLufs);
+    CHECK(! s.truePeakDbtp);
+    CHECK(! s.plrDb);
+    for (const auto& band : s.bands) CHECK(! band.widthDb);
+    CHECK_MSG(s.lraLu == 12.f, "deriveAdvice keeps its neutral LRA before it is ready");
+
+    AnalysisResult::Snapshot nan{};
+    nan.integratedLufs = std::nanf("");
+    nan.plrDb = std::nanf("");
+    nan.widthDb[2] = std::nanf("");
+    const AnalysisSnapshot n = buildAnalysisSnapshot(nan, 8.f);
+    CHECK(! n.integratedLufs);
+    CHECK(! n.plrDb);
+    CHECK(! n.bands[2].widthDb);
+}
+
+static void score_snapshot_short_term_uses_3s_levels()
+{
+    const AnalysisSnapshot s = buildScoreSnapshot(measuredSnapshot(), ScoreWindow::ShortTerm);
+    for (const auto& band : s.bands) CHECK(band.avgRmsDb == -31.f);
+    CHECK(s.overallAvgDb == -17.f);
+    CHECK(s.integratedLufs && *s.integratedLufs == -14.f);   // loudness axis: integrated
+    CHECK(s.plrDb && *s.plrDb == 13.f);
+    CHECK(s.bands[0].widthDb && *s.bands[0].widthDb == -10.f);
+    CHECK(s.lraLu == 7.f);
+}
+
+static void score_snapshot_integrated_uses_average_levels()
+{
+    const AnalysisSnapshot s = buildScoreSnapshot(measuredSnapshot(), ScoreWindow::Integrated);
+    CHECK(s.bands[0].avgRmsDb == -21.f);
+    CHECK(s.bands[3].avgRmsDb == -24.f);
+    CHECK(s.overallAvgDb == -12.f);
+    CHECK(s.integratedLufs && *s.integratedLufs == -14.f);
+}
+
+// The neutral 12 LU only suits deriveAdvice: the score must ignore an unready LRA.
+static void score_snapshot_lra_absent_until_ready()
+{
+    AnalysisResult::Snapshot snap = measuredSnapshot();
+    snap.lraLu = 0.f;
+    CHECK(std::isnan(buildScoreSnapshot(snap, ScoreWindow::ShortTerm).lraLu));
+    CHECK(std::isnan(buildScoreSnapshot(snap, ScoreWindow::Integrated).lraLu));
+}
+
 int main() {
     using namespace audioplugins::common::analysis;
 
@@ -91,6 +178,12 @@ int main() {
         const auto peaks = buildResonancePeaks(snap);
         CHECK_MSG(peaks.empty(), "zero resonanceCount should produce no peaks");
     }
+
+    snapshot_contains_new_fields();
+    silent_snapshot_leaves_new_fields_absent();
+    score_snapshot_short_term_uses_3s_levels();
+    score_snapshot_integrated_uses_average_levels();
+    score_snapshot_lra_absent_until_ready();
 
     TEST_SUMMARY();
 }

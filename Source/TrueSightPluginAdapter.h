@@ -5,6 +5,7 @@
 #include "Presets/PresetSelection.h"
 #include "audioplugins/common/hui/ZoomController.h"
 #include <atomic>
+#include <string>
 
 START_NAMESPACE_DISTRHO
 
@@ -54,6 +55,20 @@ public:
     const PresetManager& getPresetManager() const noexcept { return presetManager_; }
     // -1 = no preset (empty library, or the remembered preset is gone).
     int getSelectedPresetIndex() const noexcept { return selection_.index(); }
+    // The selection's bound list with the index into it (see PresetSelection::view()).
+    PresetSelection::View getPresetView() const { return selection_.view(); }
+    // Re-reads the library (file I/O: UI thread only, never run()) and keeps
+    // the selected preset by name; a vanished preset becomes "no preset".
+    // Inline: the UI module does not link the DSP sources (see CMakeLists.txt).
+    void rescanPresets()
+    {
+        presetManager_.reloadFromCurrentDirs();
+        selection_.resync();
+    }
+    // Asks run() to reset peaks and integrated values on its next block. Lock-free.
+    void requestReset() noexcept { resetRequested_.store(true, std::memory_order_relaxed); }
+    // "fr", "en", or "" when never chosen (the UI then follows the locale).
+    std::string getLanguageState() const { return kLanguages[language_.load(std::memory_order_relaxed)]; }
     // UI pick: unlike a host parameter write, never taken for a restore echo.
     void selectPreset(int index) noexcept { selection_.select(index); }
     // Published by the UI, which computes the score; -1 = none. The UI must
@@ -75,6 +90,7 @@ public:
     void setParameterValue(uint32_t index, float value) override;
 
 private:
+    static constexpr const char* kLanguages[] = { "", "fr", "en" };
     PresetManager presetManager_;
     PresetSelection selection_;   // must follow presetManager_
     std::atomic<int> language_ { 0 };   // index into kLanguages
@@ -83,6 +99,7 @@ private:
     std::atomic<bool> isPlaying_ { false };
     AnalyserEngine analyser_;
     std::atomic<float> scoreOverall_ { -1.f };
+    std::atomic<bool> resetRequested_ { false };
     // Lock-free: LV2 setState may run on the audio thread, getState on the main thread.
     audioplugins::common::hui::ZoomStateHolder zoomState_;
 

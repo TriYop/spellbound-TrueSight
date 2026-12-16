@@ -170,8 +170,30 @@ static void resync_selects_first_preset_when_none_was_ever_chosen()
     CHECK (sel.name() == "Alpha");
 }
 
+static void view_pairs_the_index_with_the_bound_list()
+{
+    Fixture f ("sel_view");
+    PresetSelection sel (f.mgr);
+    sel.select (2);                                   // Charlie
+    auto v = sel.view();
+    CHECK (v.list && v.list->size() == 3);
+    CHECK (v.index == 2 && (*v.list)[2].name == "Charlie");
+
+    std::filesystem::remove (f.lib.dirs.userPresets() / "Alpha.xml");
+    f.mgr.reload (f.lib.dirs);
+    v = sel.view();
+    CHECK_MSG (v.list && v.list->size() == 3, "until resync() the view keeps the bound list");
+    CHECK (v.index == 2 && (*v.list)[2].name == "Charlie");
+
+    sel.resync();
+    v = sel.view();
+    CHECK (v.list && v.list->size() == 2);
+    CHECK (v.index == 1 && (*v.list)[1].name == "Charlie");
+}
+
 int main()
 {
+    view_pairs_the_index_with_the_bound_list();
     shrunk_library_is_safe_before_resync();
     resync_follows_the_name_not_the_index();
     resync_never_switches_a_removed_preset();

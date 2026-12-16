@@ -63,6 +63,13 @@ private:
     float corrAlpha_  { 0.97f };  // recomputed in prepare()
     float crestAlpha_ { 0.97f };  // recomputed in prepare()
 
+    // Block power (mean square) on a 3 s exponential window, per band and broadband.
+    static constexpr double kShortTermSeconds = 3.0;
+    std::array<float, BandConfig::numBands> shortPowL_ {};
+    std::array<float, BandConfig::numBands> shortPowR_ {};
+    float shortOverallPowL_ { 0.f };
+    float shortOverallPowR_ { 0.f };
+
     // Peak-hold: max smoothed linear RMS seen since last resetPeaks()
     std::array<float, BandConfig::numBands> peakRmsLinL_ {};
     std::array<float, BandConfig::numBands> peakRmsLinR_ {};

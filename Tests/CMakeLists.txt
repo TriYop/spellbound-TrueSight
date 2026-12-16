@@ -50,6 +50,12 @@ add_truesight_test(test_advice_adapter_golden
     ${CMAKE_SOURCE_DIR}/Source/Analysis/AdviceAdapter.cpp
     AudioPluginsCommon::analysis)
 
+add_truesight_test(test_advice_panel_model
+    test_advice_panel_model.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Analysis/AdvicePanelModel.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Analysis/AdviceAdapter.cpp
+    AudioPluginsCommon::analysis)
+
 add_truesight_test(test_analyser_engine
     test_analyser_engine.cpp
     ${CMAKE_SOURCE_DIR}/Source/Analysis/AnalyserEngine.cpp

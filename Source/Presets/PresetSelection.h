@@ -18,7 +18,7 @@
 // re-resolve the selection by name. Until then name() is unaffected.
 //
 // index()/setFromHost()/tick() are lock-free (audio thread safe);
-// name()/restore()/resync() allocate or lock and must stay off it.
+// name()/restore()/resync()/view() allocate or lock and must stay off it.
 class PresetSelection
 {
 public:
@@ -74,6 +74,19 @@ public:
     {
         const std::lock_guard<std::mutex> lock (mutex_);
         bind (nameLocked());
+    }
+
+    // The bound list and the index into it, read together: a UI showing the
+    // list and the selection from one view() never mixes two library versions.
+    struct View
+    {
+        std::shared_ptr<const PresetManager::PresetList> list;
+        int index = -1;
+    };
+    View view() const
+    {
+        const std::lock_guard<std::mutex> lock (mutex_);
+        return { bound_, index() };
     }
 
     // Name to persist. With no preset selected, the missing name is kept so

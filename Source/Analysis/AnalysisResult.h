@@ -22,6 +22,13 @@ struct AnalysisResult
     std::atomic<float> peakOverallDbL { -100.f };
     std::atomic<float> peakOverallDbR { -100.f };
 
+    // Broadband RMS (dBFS) integrated since the last resetPeaks(), same window
+    // as avgRmsDb*, and on a 3 s exponential window ("short-term"), same as shortRmsDb*.
+    std::atomic<float> avgOverallRmsDbL   { -100.f };
+    std::atomic<float> avgOverallRmsDbR   { -100.f };
+    std::atomic<float> shortOverallRmsDbL { -100.f };
+    std::atomic<float> shortOverallRmsDbR { -100.f };
+
     // Broadband mono compatibility — real-time (300 ms smoothed) and integrated since last reset
     std::atomic<float> overallCorrelation    { 1.f };
     std::atomic<float> integratedCorrelation { 1.f };
@@ -32,6 +39,11 @@ struct AnalysisResult
     // Long-term (integrated since last reset) average RMS per band — used for stable advice.
     std::array<std::atomic<float>, numBands> avgRmsDbL;
     std::array<std::atomic<float>, numBands> avgRmsDbR;
+
+    // Per-band RMS (dBFS) on a 3 s exponential window of block power: the live
+    // tonal balance the proximity score compares against a preset.
+    std::array<std::atomic<float>, numBands> shortRmsDbL;
+    std::array<std::atomic<float>, numBands> shortRmsDbR;
 
     // Per-band crest factor (peak/RMS ratio) expressed in dB — proxy for transient energy.
     // 0 dB = silence/DC, ~3 dB = sine, 10-20 dB = punchy/transient.
@@ -90,6 +102,8 @@ struct AnalysisResult
         for (auto& a : transientDbR) a.store (0.f,    std::memory_order_relaxed);
         for (auto& a : avgRmsDbL)    a.store (-100.f, std::memory_order_relaxed);
         for (auto& a : avgRmsDbR)    a.store (-100.f, std::memory_order_relaxed);
+        for (auto& a : shortRmsDbL)  a.store (-100.f, std::memory_order_relaxed);
+        for (auto& a : shortRmsDbR)  a.store (-100.f, std::memory_order_relaxed);
         for (auto& a : p10RmsDb)     a.store (-100.f, std::memory_order_relaxed);
         for (auto& a : p50RmsDb)     a.store (-100.f, std::memory_order_relaxed);
         for (auto& a : p95RmsDb)     a.store (-100.f, std::memory_order_relaxed);
@@ -109,6 +123,12 @@ private:
         a.fill (kAbsent);
         return a;
     }
+    static std::array<float, numBands> floorBands() noexcept
+    {
+        std::array<float, numBands> a {};
+        a.fill (-100.f);
+        return a;
+    }
 
 public:
     struct Snapshot
@@ -125,11 +145,17 @@ public:
         std::array<float, numBands> p10RmsDb     {};
         std::array<float, numBands> p50RmsDb     {};
         std::array<float, numBands> p95RmsDb     {};
+        std::array<float, numBands> shortRmsDbL = floorBands();
+        std::array<float, numBands> shortRmsDbR = floorBands();
 
         float overallRmsDbL       { -100.f };
         float overallRmsDbR       { -100.f };
         float peakOverallDbL      { -100.f };
         float peakOverallDbR      { -100.f };
+        float avgOverallRmsDbL    { -100.f };
+        float avgOverallRmsDbR    { -100.f };
+        float shortOverallRmsDbL  { -100.f };
+        float shortOverallRmsDbR  { -100.f };
         float overallCorrelation    { 1.f };
         float integratedCorrelation { 1.f };
         float secondsSinceReset     { 0.f };
@@ -166,11 +192,17 @@ public:
             s.p50RmsDb[i]     = p50RmsDb[i].load     (std::memory_order_relaxed);
             s.p95RmsDb[i]     = p95RmsDb[i].load     (std::memory_order_relaxed);
             s.widthDb[i]      = widthDb[i].load      (std::memory_order_relaxed);
+            s.shortRmsDbL[i]  = shortRmsDbL[i].load  (std::memory_order_relaxed);
+            s.shortRmsDbR[i]  = shortRmsDbR[i].load  (std::memory_order_relaxed);
         }
         s.overallRmsDbL          = overallRmsDbL         .load (std::memory_order_relaxed);
         s.overallRmsDbR          = overallRmsDbR         .load (std::memory_order_relaxed);
         s.peakOverallDbL         = peakOverallDbL        .load (std::memory_order_relaxed);
         s.peakOverallDbR         = peakOverallDbR        .load (std::memory_order_relaxed);
+        s.avgOverallRmsDbL       = avgOverallRmsDbL      .load (std::memory_order_relaxed);
+        s.avgOverallRmsDbR       = avgOverallRmsDbR      .load (std::memory_order_relaxed);
+        s.shortOverallRmsDbL     = shortOverallRmsDbL    .load (std::memory_order_relaxed);
+        s.shortOverallRmsDbR     = shortOverallRmsDbR    .load (std::memory_order_relaxed);
         s.overallCorrelation     = overallCorrelation    .load (std::memory_order_relaxed);
         s.integratedCorrelation  = integratedCorrelation .load (std::memory_order_relaxed);
         s.secondsSinceReset      = secondsSinceReset     .load (std::memory_order_relaxed);

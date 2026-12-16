@@ -222,8 +222,13 @@ run()
                  └─ TrueSightUI::uiIdle() (UI thread, ~30 Hz)
                       ├─ AnalysisResult::read() snapshot
                       ├─ SpectrumMeter / CorrelationGauge / PresetSelector — live meters
-                      └─ buildAnalysisSnapshot() → deriveAdvice() +
-                         buildResonancePeaks() → MasteringAdvicePanel::update()
+                      ├─ buildAnalysisSnapshot() → deriveAdvice() +
+                      │  buildResonancePeaks() → MasteringAdvicePanel::update()
+                      └─ buildAdvicePanelModel() (Analysis/AdvicePanelModel:
+                         computeProximity + deriveTextAdvice, live 3 s score,
+                         stable score after 30 s integrated, <= 6 lines, status)
+                         → MasteringAdvicePanel::setProximity() and
+                         setScoreOverall() (the score output; -1 on UI close)
 ```
 
 **Preset system:** `PresetManager` holds the library;
@@ -233,8 +238,8 @@ DAW-facing selector. Six output parameters follow it (momentary / short-term /
 integrated LUFS, true peak, correlation, score); append only, so the selector
 stays at index 0. The score is -1 until the UI publishes one through
 `setScoreOverall()`, and whenever no preset is selected. The DPF states are `zoom`, `preset` (name, wins over the
-restored index; a missing preset means "no preset") and `lang` (stored, not
-used yet). `TrueSightUI` mirrors the plugin's actual selection in `uiIdle()`.
+restored index; a missing preset means "no preset") and `lang` ("fr"/"en",
+empty = follow the locale: LC_ALL, LC_MESSAGES, then LANG). `TrueSightUI` mirrors the plugin's actual selection in `uiIdle()`.
 Each preset defines the targets `deriveAdvice()` compares the live analysis
 against.
 

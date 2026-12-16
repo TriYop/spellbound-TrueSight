@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <string>
 #include <vector>
 
 USE_NAMESPACE_DISTRHO
@@ -168,8 +169,65 @@ static void writes_to_outputs_are_ignored()
     CHECK (h.adapter().getSelectedPresetIndex() >= 0);
 }
 
+static void runBlocks (Host& h, int blocks, float level)
+{
+    std::vector<float> in (kBlock), out (kBlock);
+    for (uint32_t i = 0; i < kBlock; ++i)
+        in[i] = level * static_cast<float> (std::sin (2.0 * 3.14159265358979 * 1000.0 * i / 48000.0));
+    const float* ins[] = { in.data(), in.data() };
+    float* outs[] = { out.data(), out.data() };
+    for (int b = 0; b < blocks; ++b)
+        h.plugin.run (ins, outs, kBlock);
+}
+
+// The UI only raises a flag; run() resets both the peaks and the integrated values.
+static void reset_request_is_applied_by_the_next_run()
+{
+    Host h;
+    h.plugin.activate();
+    runBlocks (h, 200, 0.5f);                          // ~2 s
+    CHECK (h.value (kParameterLufsI) > -70.f);
+    CHECK (h.adapter().getAnalysisResult().read().secondsSinceReset > 1.f);
+
+    h.adapter().requestReset();
+    CHECK_MSG (h.value (kParameterLufsI) > -70.f, "nothing happens outside run()");
+    runBlocks (h, 1, 0.5f);
+    const auto s = h.adapter().getAnalysisResult().read();
+    CHECK (h.value (kParameterLufsI) == -70.f);
+    CHECK (s.integratedSeconds < 0.02f);
+    CHECK (s.secondsSinceReset < 0.02f);
+    h.plugin.deactivate();
+}
+
+static void rescan_keeps_the_selected_preset_by_name()
+{
+    Host h;
+    const auto dir = audioplugins::common::analysis::currentDirs().userPresets();
+    CHECK (h.adapter().getSelectedPresetIndex() == 0);   // Alpha
+    TempLibrary::write (dir, "Aardvark");                // sorts before Alpha
+    h.adapter().rescanPresets();
+    const auto v = h.adapter().getPresetView();
+    CHECK (v.list && v.list->size() == 2);
+    CHECK (v.index == 1 && (*v.list)[1].name == "Alpha");
+    CHECK (h.adapter().getSelectedPresetIndex() == 1);
+}
+
+static void language_state_round_trips()
+{
+    Host h;
+    CHECK (h.adapter().getLanguageState() == "");
+    h.plugin.setState ("lang", "fr");
+    CHECK (h.adapter().getLanguageState() == "fr");
+    CHECK (std::string (h.plugin.getStateValue ("lang").buffer()) == "fr");
+    h.plugin.setState ("lang", "xx");                    // junk ignored
+    CHECK (h.adapter().getLanguageState() == "fr");
+}
+
 int main()
 {
+    reset_request_is_applied_by_the_next_run();
+    rescan_keeps_the_selected_preset_by_name();
+    language_state_round_trips();
     output_parameters_have_output_hint();
     ranges_match_spec();
     values_follow_analysis_result();

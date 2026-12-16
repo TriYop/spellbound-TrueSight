@@ -4,6 +4,9 @@
 #include "Analysis/BandConfig.h"
 #include "Analysis/AdviceAdapter.h"
 #include "UI/MasteringAdvicePanel.h"
+#include "Analysis/AdvicePanelModel.h"
+#include "audioplugins/common/hui/dgl/Button.h"
+#include "audioplugins/common/hui/dgl/PillSelector.h"
 #include "audioplugins/common/hui/dgl/SpectrumMeter.h"
 #include "audioplugins/common/hui/dgl/CorrelationGauge.h"
 #include "audioplugins/common/hui/dgl/PresetSelector.h"
@@ -11,6 +14,7 @@
 #include "audioplugins/common/hui/dgl/ZoomPills.h"
 #include <array>
 #include <memory>
+#include <string>
 
 START_NAMESPACE_DISTRHO
 
@@ -18,6 +22,8 @@ class TrueSightUI : public UI
 {
 public:
     TrueSightUI();
+    // The plugin's score output reads -1 once no UI computes it.
+    ~TrueSightUI() override;
 
 protected:
     void parameterChanged(uint32_t index, float value) override;
@@ -28,9 +34,11 @@ protected:
 private:
     enum class Message { none, warmup, noPreset };
 
-    void refreshPresetSelector();
-    void syncPresetSelector();
-    void showMessage(Message message);
+    // Mirrors the selection's bound list and index (one consistent view);
+    // returns the selected preset in that list, or nullptr.
+    const audioplugins::common::analysis::PresetData* syncPresetSelector();
+    void showMessage(Message message, const AdvicePanelModel& model);
+    void applyLanguage();
 
     TrueSightPluginAdapter* const fPluginPtr;
 
@@ -39,10 +47,17 @@ private:
     // Declared BEFORE fPresetSelector so an open preset dropdown draws over the pills.
     audioplugins::common::hui::dgl::ZoomPills fZoomPills;
     std::unique_ptr<audioplugins::common::hui::dgl::PresetSelector> fPresetSelector;
+    std::unique_ptr<audioplugins::common::hui::dgl::Button> fRescanButton;
+    std::unique_ptr<audioplugins::common::hui::dgl::Button> fResetButton;
+    std::unique_ptr<audioplugins::common::hui::dgl::PillSelector> fLanguagePills;   // FR, EN
     std::unique_ptr<audioplugins::common::hui::dgl::AdviceLabel> fWarmupLabel;
     std::unique_ptr<MasteringAdvicePanel> fAdvicePanel;
+    std::shared_ptr<const PresetManager::PresetList> fPresetView;   // the selector's entries
     int fShownPresetIndex = -1;
-    Message fShownMessage = Message::warmup;   // the constructor's label text
+    Message fShownMessage = Message::none;
+    audioplugins::common::analysis::Language fShownMessageLanguage = audioplugins::common::analysis::Language::En;
+    std::string fLanguageState;   // "lang" state: "fr", "en" or "" (follow the locale)
+    audioplugins::common::analysis::Language fLanguage = audioplugins::common::analysis::Language::En;
 
     DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrueSightUI)
 };
