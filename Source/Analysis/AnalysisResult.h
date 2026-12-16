@@ -84,7 +84,8 @@ struct AnalysisResult
     // Live (3 s) counterparts for the proximity score. Width: Side/Mid energies
     // on a 3 s exponential window per band (kAbsent until signal; like the band
     // levels it holds during the signal gate's silence). True peak: max over the
-    // last 3-3.1 s (100 ms buckets). PLR: that peak minus shortTermLufs. Width is
+    // last 3-3.1 s (100 ms buckets). PLR: that peak minus shortTermLufs, published
+    // on signal blocks only (frozen in silence, like the width). Width is
     // band-processing state (sliding, not reset); the peak hold and PLR restart
     // with resetIntegrated(), like the short-term loudness they pair with.
     std::array<std::atomic<float>, numBands> shortWidthDb;

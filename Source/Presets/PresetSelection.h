@@ -5,6 +5,13 @@
 #include <optional>
 #include <string>
 
+// After a rescan: the index to report to the host, if any. Only a real change
+// to an existing preset ("no preset" has no parameter value of its own).
+inline std::optional<int> presetIndexToNotify (int before, int after) noexcept
+{
+    return after != before && after >= 0 ? std::optional<int> (after) : std::nullopt;
+}
+
 // Which reference preset is selected. The selection is remembered by name (the
 // "preset" plugin state); the automatable index parameter is only a view of it.
 //
@@ -20,13 +27,6 @@
 //
 // index()/setFromHost()/tick() are lock-free (audio thread safe);
 // name()/restore()/resync()/view() allocate or lock and must stay off it.
-// After a rescan: the index to report to the host, if any. Only a real change
-// to an existing preset ("no preset" has no parameter value of its own).
-inline std::optional<int> presetIndexToNotify (int before, int after) noexcept
-{
-    return after != before && after >= 0 ? std::optional<int> (after) : std::nullopt;
-}
-
 class PresetSelection
 {
 public:

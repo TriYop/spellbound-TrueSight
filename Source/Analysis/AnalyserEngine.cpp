@@ -55,6 +55,7 @@ void AnalyserEngine::resetIntegrated()
     shortPeak_.reset();
     integratedSamples_ = 0;
     publishLoudness();
+    result.shortPlrDb.store (AnalysisResult::kAbsent, std::memory_order_relaxed);
 
     for (auto& w : width_) w.reset();
     for (auto& a : result.widthDb) a.store (AnalysisResult::kAbsent, std::memory_order_relaxed);
@@ -77,12 +78,8 @@ void AnalyserEngine::publishLoudness() noexcept
                             .value_or (AnalysisResult::kAbsent),
                         std::memory_order_relaxed);
 
-    // Live PLR: 3 s peak hold against the 3 s short-term loudness.
-    const float shortPeak = shortPeak_.peakDbtp();
-    result.shortTruePeakDbtp.store (shortPeak, std::memory_order_relaxed);
-    result.shortPlrDb.store (audioplugins::common::analysis::plrDb (shortPeak, loudness_.shortTermLufs())
-                                 .value_or (AnalysisResult::kAbsent),
-                             std::memory_order_relaxed);
+    // The short-term PLR is published by process() only, see there.
+    result.shortTruePeakDbtp.store (shortPeak_.peakDbtp(), std::memory_order_relaxed);
 }
 
 void AnalyserEngine::resetPeaks()
@@ -287,6 +284,14 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
     ++intBandBlockCount_;
 
     samplesSinceReset_ += static_cast<uint64_t> (nSamples);
+
+    // Live PLR: 3 s peak hold against the 3 s short-term loudness (both fed by
+    // processLoudness(), which runs first). Published here, on gated signal
+    // blocks only, so it freezes in silence like the other 3 s meters instead
+    // of rising while the loudness falls under a still-held peak.
+    result.shortPlrDb.store (audioplugins::common::analysis::plrDb (shortPeak_.peakDbtp(), loudness_.shortTermLufs())
+                                 .value_or (AnalysisResult::kAbsent),
+                             std::memory_order_relaxed);
     // Broadband mean square since resetPeaks(), from the correlation sums.
     const double n = static_cast<double> (samplesSinceReset_);
     result.avgOverallRmsDbL.store (powToDb (static_cast<float> (intSumL2_ / n)), std::memory_order_relaxed);

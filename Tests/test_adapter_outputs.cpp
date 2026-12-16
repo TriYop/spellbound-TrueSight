@@ -223,8 +223,28 @@ static void language_state_round_trips()
     CHECK (h.adapter().getLanguageState() == "fr");
 }
 
+// run()'s signal gate stops band processing in silence; the short-term PLR
+// (3 s peak hold - short-term LUFS) must freeze with the other 3 s meters
+// instead of inflating while the loudness falls and the peak is still held.
+static void short_term_plr_freezes_in_silence()
+{
+    Host h;
+    h.plugin.activate();
+    runBlocks (h, 400, 0.5f);                          // ~4.3 s of signal
+    const float before = h.adapter().getAnalysisResult().read().shortPlrDb;
+    CHECK_MSG (before != AnalysisResult::kAbsent, "measured during signal");
+    for (int b = 0; b < 12; ++b)                       // up to ~3.2 s of silence
+    {
+        runBlocks (h, 25, 0.f);
+        const float now = h.adapter().getAnalysisResult().read().shortPlrDb;
+        CHECK_MSG (now == before, ("short PLR moved in silence: " + std::to_string (now)).c_str());
+    }
+    h.plugin.deactivate();
+}
+
 int main()
 {
+    short_term_plr_freezes_in_silence();
     reset_request_is_applied_by_the_next_run();
     rescan_keeps_the_selected_preset_by_name();
     language_state_round_trips();
