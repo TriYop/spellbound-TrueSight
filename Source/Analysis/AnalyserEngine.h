@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <vector>
+#include "audioplugins/common/analysis/StereoWidth.h"
 #include "audioplugins/common/dsp/SevenBandSplitter.h"
 #include "BandConfig.h"
 #include "AnalysisResult.h"
@@ -22,7 +23,14 @@ public:
 
     AnalysisResult result;
 
+    // Restarts integrated loudness, true peak and stereo width, and publishes
+    // their floor/absent values. Common only offers a full loudness reset, so
+    // momentary, short-term and LRA restart too. Also run by resetPeaks().
+    // Call from the audio thread (or while it is stopped), like process().
+    void resetIntegrated();
+
 private:
+    void publishLoudness() noexcept;
     static float blockRmsLinear   (const float* data, int n) noexcept;
     static float blockPeak        (const float* data, int n) noexcept;
     static float blockCorrelation (const float* L, const float* R, int n) noexcept;
@@ -68,9 +76,12 @@ private:
     // Per-band P10/P50/P95 of per-block RMS (dB), integrated since last resetPeaks()
     std::array<QuantileHistogram, BandConfig::numBands> bandRmsHistograms_;
 
-    // EBU R128 Loudness Range, measured on the same raw broadband signal used
-    // for overall RMS/correlation.
+    // EBU R128 loudness (M/S/I, LRA) and true peak, measured on the same raw
+    // broadband signal used for overall RMS/correlation.
     LoudnessAnalyser loudness_;
+
+    // Per-band side/mid energy since last resetIntegrated()
+    std::array<audioplugins::common::analysis::StereoWidthAccumulator, BandConfig::numBands> width_;
 
     double   sampleRate_        { 44100.0 };
     uint64_t samplesSinceReset_ { 0 };

@@ -51,6 +51,21 @@ struct AnalysisResult
     // EBU R128 Loudness Range (LU), integrated since last resetPeaks(). 0 = not enough data yet.
     std::atomic<float> lraLu { 0.f };
 
+    // EBU R128 momentary / short-term / integrated loudness (LUFS), -70 = floor.
+    std::atomic<float> momentaryLufs  { -70.f };
+    std::atomic<float> shortTermLufs  { -70.f };
+    std::atomic<float> integratedLufs { -70.f };
+    // True peak since last resetIntegrated() (dBTP), -100 = floor.
+    std::atomic<float> truePeakDbtp { -100.f };
+
+    // Marker for "no value" in plrDb / widthDb (silence).
+    static constexpr float kAbsent = -1000.f;
+
+    // Peak-to-loudness ratio: truePeakDbtp - integratedLufs (dB).
+    std::atomic<float> plrDb { kAbsent };
+    // Per-band stereo width 10*log10(side/mid) since last resetIntegrated(), -60..+20 dB.
+    std::array<std::atomic<float>, numBands> widthDb;
+
     // Detected spectral resonance peaks (cut suggestions). Published from the audio
     // thread (ResonanceWorker::pushSamples(), copying the background worker's latest
     // peak-pick result) so that, like the rest of this struct, only the audio thread
@@ -75,6 +90,7 @@ struct AnalysisResult
         for (auto& a : p10RmsDb)     a.store (-100.f, std::memory_order_relaxed);
         for (auto& a : p50RmsDb)     a.store (-100.f, std::memory_order_relaxed);
         for (auto& a : p95RmsDb)     a.store (-100.f, std::memory_order_relaxed);
+        for (auto& a : widthDb)      a.store (kAbsent, std::memory_order_relaxed);
         for (auto& a : resonanceFreqHz) a.store (0.f, std::memory_order_relaxed);
         for (auto& a : resonanceQ)      a.store (1.f, std::memory_order_relaxed);
         for (auto& a : resonanceGainDb) a.store (0.f, std::memory_order_relaxed);
@@ -106,6 +122,12 @@ struct AnalysisResult
         float integratedCorrelation { 1.f };
         float secondsSinceReset     { 0.f };
         float lraLu                 { 0.f };
+        float momentaryLufs         { -70.f };
+        float shortTermLufs         { -70.f };
+        float integratedLufs        { -70.f };
+        float truePeakDbtp          { -100.f };
+        float plrDb                 { kAbsent };
+        std::array<float, numBands> widthDb {};   // filled by read()
 
         std::array<float, maxResonances> resonanceFreqHz {};
         std::array<float, maxResonances> resonanceQ      {};
@@ -130,6 +152,7 @@ struct AnalysisResult
             s.p10RmsDb[i]     = p10RmsDb[i].load     (std::memory_order_relaxed);
             s.p50RmsDb[i]     = p50RmsDb[i].load     (std::memory_order_relaxed);
             s.p95RmsDb[i]     = p95RmsDb[i].load     (std::memory_order_relaxed);
+            s.widthDb[i]      = widthDb[i].load      (std::memory_order_relaxed);
         }
         s.overallRmsDbL          = overallRmsDbL         .load (std::memory_order_relaxed);
         s.overallRmsDbR          = overallRmsDbR         .load (std::memory_order_relaxed);
@@ -139,6 +162,12 @@ struct AnalysisResult
         s.integratedCorrelation  = integratedCorrelation .load (std::memory_order_relaxed);
         s.secondsSinceReset      = secondsSinceReset     .load (std::memory_order_relaxed);
         s.lraLu                  = lraLu                 .load (std::memory_order_relaxed);
+
+        s.momentaryLufs  = momentaryLufs  .load (std::memory_order_relaxed);
+        s.shortTermLufs  = shortTermLufs  .load (std::memory_order_relaxed);
+        s.integratedLufs = integratedLufs .load (std::memory_order_relaxed);
+        s.truePeakDbtp   = truePeakDbtp   .load (std::memory_order_relaxed);
+        s.plrDb          = plrDb          .load (std::memory_order_relaxed);
 
         for (int i = 0; i < maxResonances; ++i)
         {

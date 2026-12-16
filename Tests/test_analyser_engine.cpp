@@ -1,7 +1,159 @@
 #include "Analysis/AnalyserEngine.h"
 #include "test_runner.h"
 #include <cmath>
+#include <cstddef>
+#include <cstdlib>
+#include <new>
+#include <random>
+#include <string>
 #include <vector>
+
+// Allocation counter for process_does_not_allocate. thread_local: only the
+// calling ("audio") thread counts, not the resonance worker's own thread.
+static thread_local std::size_t gAllocations = 0;
+
+void* operator new (std::size_t size)
+{
+    ++gAllocations;
+    if (void* p = std::malloc (size != 0 ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[] (std::size_t size) { return operator new (size); }
+void operator delete (void* p) noexcept { std::free (p); }
+void operator delete[] (void* p) noexcept { std::free (p); }
+void operator delete (void* p, std::size_t) noexcept { std::free (p); }
+void operator delete[] (void* p, std::size_t) noexcept { std::free (p); }
+
+namespace
+{
+constexpr double kSampleRate = 48000.0;
+constexpr int    kBlock      = 256;
+
+// Feeds `seconds` of audio in kBlock frames; gen(frameIndex, l, r) fills one frame.
+template <typename Gen>
+void feed (AnalyserEngine& engine, double seconds, Gen&& gen)
+{
+    std::vector<float> left (kBlock), right (kBlock);
+    const float* channels[2] = { left.data(), right.data() };
+    const int blocks = static_cast<int> (seconds * kSampleRate / kBlock);
+    int frame = 0;
+    for (int b = 0; b < blocks; ++b)
+    {
+        for (int i = 0; i < kBlock; ++i, ++frame)
+            gen (frame, left[static_cast<size_t> (i)], right[static_cast<size_t> (i)]);
+        engine.process (channels, 2, kBlock);
+    }
+}
+
+void sineMinus23 (int frame, float& l, float& r)
+{
+    l = r = std::pow (10.f, -23.f / 20.f)
+          * static_cast<float> (std::sin (2.0 * 3.14159265358979323846 * 1000.0 * frame / kSampleRate));
+}
+
+struct IndependentNoise
+{
+    std::mt19937 rng { 1234 };
+    std::uniform_real_distribution<float> dist { -0.3f, 0.3f };
+    void operator() (int, float& l, float& r) { l = dist (rng); r = dist (rng); }
+};
+
+bool near (float value, float expected, float tolerance) { return std::abs (value - expected) <= tolerance; }
+
+void sine_minus23dbfs_stereo_integrates_to_minus23()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    feed (engine, 10.0, sineMinus23);
+    const auto s = engine.result.read();
+
+    CHECK_MSG (near (s.integratedLufs, -23.f, 0.2f), ("integrated " + std::to_string (s.integratedLufs)).c_str());
+    CHECK_MSG (near (s.momentaryLufs, -23.f, 0.2f), ("momentary " + std::to_string (s.momentaryLufs)).c_str());
+    CHECK_MSG (near (s.shortTermLufs, -23.f, 0.2f), ("short-term " + std::to_string (s.shortTermLufs)).c_str());
+    CHECK_MSG (near (s.truePeakDbtp, -23.f, 0.2f), ("true peak " + std::to_string (s.truePeakDbtp)).c_str());
+    CHECK_MSG (near (s.plrDb, s.truePeakDbtp - s.integratedLufs, 0.01f), ("plr " + std::to_string (s.plrDb)).c_str());
+}
+
+void checkFloorValues (const AnalysisResult::Snapshot& s)
+{
+    CHECK (s.momentaryLufs == -70.f);
+    CHECK (s.shortTermLufs == -70.f);
+    CHECK (s.integratedLufs == -70.f);
+    CHECK (s.truePeakDbtp == -100.f);
+    CHECK (s.plrDb == -1000.f);
+    for (float w : s.widthDb) CHECK (w == -1000.f);
+}
+
+void silence_gives_floor_values_and_absent_plr_and_width()
+{
+    AnalyserEngine engine;
+    checkFloorValues (engine.result.read());   // defaults
+    engine.prepare (kSampleRate, kBlock, 2);
+    feed (engine, 4.0, [] (int, float& l, float& r) { l = r = 0.f; });
+    checkFloorValues (engine.result.read());
+}
+
+void dual_mono_width_is_minus60_in_populated_bands()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    IndependentNoise noise;
+    feed (engine, 2.0, [&] (int f, float& l, float& r) { noise (f, l, r); r = l; });
+    for (float w : engine.result.read().widthDb)
+        CHECK_MSG (w == -60.f, ("dual mono width " + std::to_string (w)).c_str());
+}
+
+void independent_noise_width_above_minus10_in_mid_bands()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    feed (engine, 2.0, IndependentNoise {});
+    const auto s = engine.result.read();
+    for (size_t i = 2; i <= 4; ++i)
+        CHECK_MSG (s.widthDb[i] > -10.f, ("noise width " + std::to_string (s.widthDb[i])).c_str());
+}
+
+void reset_integrated_clears_true_peak()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    feed (engine, 4.0, IndependentNoise {});
+    CHECK (engine.result.read().truePeakDbtp > -20.f);
+    CHECK (engine.result.read().integratedLufs > -40.f);
+
+    engine.resetIntegrated();
+    checkFloorValues (engine.result.read());   // published immediately
+
+    feed (engine, 1.0, sineMinus23);           // accumulators really restarted
+    const auto s = engine.result.read();
+    CHECK_MSG (near (s.truePeakDbtp, -23.f, 0.5f), ("true peak " + std::to_string (s.truePeakDbtp)).c_str());
+    CHECK_MSG (near (s.integratedLufs, -23.f, 0.5f), ("integrated " + std::to_string (s.integratedLufs)).c_str());
+
+    engine.resetPeaks();                       // also covers the integrated reset
+    checkFloorValues (engine.result.read());
+}
+
+void process_does_not_allocate()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    std::vector<float> left (kBlock, 0.25f), right (kBlock, -0.1f);
+    const float* channels[2] = { left.data(), right.data() };
+
+    const auto probe = gAllocations;
+    operator delete (operator new (1));
+    CHECK (gAllocations == probe + 1);   // the counter is really hooked in
+
+    const auto before = gAllocations;
+    for (int b = 0; b < 1000; ++b)   // crosses loudness hops and resonance hops
+    {
+        engine.process (channels, 2, kBlock);
+        if (b == 500) engine.resetPeaks();   // also called from run()
+    }
+    const auto count = gAllocations - before;
+    CHECK_MSG (count == 0, ("allocations " + std::to_string (count)).c_str());
+}
+} // namespace
 
 int main()
 {
@@ -62,6 +214,13 @@ int main()
         CHECK_MSG(std::isfinite(smallSnap.overallRmsDbL),
                    "expected finite overall RMS after an oversized process() call");
     }
+
+    sine_minus23dbfs_stereo_integrates_to_minus23();
+    silence_gives_floor_values_and_absent_plr_and_width();
+    dual_mono_width_is_minus60_in_populated_bands();
+    independent_noise_width_above_minus10_in_mid_bands();
+    reset_integrated_clears_true_peak();
+    process_does_not_allocate();
 
     TEST_SUMMARY();
 }

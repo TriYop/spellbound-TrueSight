@@ -1,4 +1,5 @@
 #include "AnalyserEngine.h"
+#include "audioplugins/common/analysis/Plr.h"
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
@@ -38,8 +39,32 @@ void AnalyserEngine::reset()
     intBandBlockCount_ = 0;
 
     for (auto& h : bandRmsHistograms_) h.reset();
-    loudness_.reset();
+    resetIntegrated();
     samplesSinceReset_ = 0;
+}
+
+void AnalyserEngine::resetIntegrated()
+{
+    loudness_.reset();
+    publishLoudness();
+
+    for (auto& w : width_) w.reset();
+    for (auto& a : result.widthDb) a.store (AnalysisResult::kAbsent, std::memory_order_relaxed);
+}
+
+void AnalyserEngine::publishLoudness() noexcept
+{
+    const float integrated = loudness_.integratedLufs();
+    const float truePeak   = loudness_.truePeakDbtp();
+
+    result.lraLu          .store (loudness_.getLraLu(),      std::memory_order_relaxed);
+    result.momentaryLufs  .store (loudness_.momentaryLufs(), std::memory_order_relaxed);
+    result.shortTermLufs  .store (loudness_.shortTermLufs(), std::memory_order_relaxed);
+    result.integratedLufs .store (integrated,                std::memory_order_relaxed);
+    result.truePeakDbtp   .store (truePeak,                  std::memory_order_relaxed);
+    result.plrDb.store (audioplugins::common::analysis::plrDb (truePeak, integrated)
+                            .value_or (AnalysisResult::kAbsent),
+                        std::memory_order_relaxed);
 }
 
 void AnalyserEngine::resetPeaks()
@@ -56,7 +81,7 @@ void AnalyserEngine::resetPeaks()
     intBandBlockCount_ = 0;
 
     for (auto& h : bandRmsHistograms_) h.reset();
-    loudness_.reset();
+    resetIntegrated();
     resonance_.requestReset();
     samplesSinceReset_ = 0;
 
@@ -66,7 +91,6 @@ void AnalyserEngine::resetPeaks()
     result.peakOverallDbR       .store (-100.f, std::memory_order_relaxed);
     result.integratedCorrelation.store (1.f,    std::memory_order_relaxed);
     result.secondsSinceReset    .store (0.f,    std::memory_order_relaxed);
-    result.lraLu                .store (0.f,    std::memory_order_relaxed);
 
     for (auto& a : result.p10RmsDb) a.store (-100.f, std::memory_order_relaxed);
     for (auto& a : result.p50RmsDb) a.store (-100.f, std::memory_order_relaxed);
@@ -187,7 +211,7 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
         result.integratedCorrelation.store (intCorr,                  std::memory_order_relaxed);
 
         loudness_.processBlock (L, R, nSamples);
-        result.lraLu.store (loudness_.getLraLu(), std::memory_order_relaxed);
+        publishLoudness();
 
         // Mono downmix, handed off to the background resonance-detector thread via a
         // lock-free FIFO push (never blocks/allocates on this, the audio, thread).
@@ -204,7 +228,15 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
     splitter_.process (splitterInput_, splitterBands_, nSamples);
 
     for (size_t i = 0; i < static_cast<size_t> (BandConfig::numBands); ++i)
-        storeBand (i, splitterBands_[i][0].data(), splitterBands_[i][1].data());
+    {
+        const float* bandL = splitterBands_[i][0].data();
+        const float* bandR = splitterBands_[i][1].data();
+        storeBand (i, bandL, bandR);
+
+        width_[i].addBlock (bandL, bandR, nSamples);
+        result.widthDb[i].store (width_[i].widthDb().value_or (AnalysisResult::kAbsent),
+                                 std::memory_order_relaxed);
+    }
 
     ++intBandBlockCount_;
 
