@@ -48,7 +48,7 @@ struct AnalysisResult
     // until enough data has accumulated to be meaningful.
     std::atomic<float> secondsSinceReset { 0.f };
 
-    // EBU R128 Loudness Range (LU), integrated since last resetPeaks(). 0 = not enough data yet.
+    // EBU R128 Loudness Range (LU), integrated since last resetIntegrated(). 0 = not enough data yet.
     std::atomic<float> lraLu { 0.f };
 
     // EBU R128 momentary / short-term / integrated loudness (LUFS), -70 = floor.
@@ -57,6 +57,9 @@ struct AnalysisResult
     std::atomic<float> integratedLufs { -70.f };
     // True peak since last resetIntegrated() (dBTP), -100 = floor.
     std::atomic<float> truePeakDbtp { -100.f };
+    // Audio fed to the loudness meter since last resetIntegrated() (seconds),
+    // silence included. Unrelated to secondsSinceReset, which follows resetPeaks().
+    std::atomic<float> integratedSeconds { 0.f };
 
     // Marker for "no value" in plrDb / widthDb (silence).
     static constexpr float kAbsent = -1000.f;
@@ -99,6 +102,15 @@ struct AnalysisResult
     AnalysisResult (const AnalysisResult&) = delete;
     AnalysisResult& operator= (const AnalysisResult&) = delete;
 
+private:
+    static std::array<float, numBands> absentBands() noexcept
+    {
+        std::array<float, numBands> a {};
+        a.fill (kAbsent);
+        return a;
+    }
+
+public:
     struct Snapshot
     {
         std::array<float, numBands> rmsDbL      {};
@@ -127,7 +139,8 @@ struct AnalysisResult
         float integratedLufs        { -70.f };
         float truePeakDbtp          { -100.f };
         float plrDb                 { kAbsent };
-        std::array<float, numBands> widthDb {};   // filled by read()
+        float integratedSeconds     { 0.f };
+        std::array<float, numBands> widthDb = absentBands();
 
         std::array<float, maxResonances> resonanceFreqHz {};
         std::array<float, maxResonances> resonanceQ      {};
@@ -168,6 +181,7 @@ struct AnalysisResult
         s.integratedLufs = integratedLufs .load (std::memory_order_relaxed);
         s.truePeakDbtp   = truePeakDbtp   .load (std::memory_order_relaxed);
         s.plrDb          = plrDb          .load (std::memory_order_relaxed);
+        s.integratedSeconds = integratedSeconds.load (std::memory_order_relaxed);
 
         for (int i = 0; i < maxResonances; ++i)
         {

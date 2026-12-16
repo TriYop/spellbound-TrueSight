@@ -76,7 +76,8 @@ private:
     PresetManager presetManager_;
     PresetSelection selection_;   // must follow presetManager_
     std::atomic<int> language_ { 0 };   // index into kLanguages
-    bool wasPlaying_ = false;
+    bool wasPlaying_ = false;                // signal gate
+    bool wasTransportPlaying_ = false;       // host transport
     std::atomic<bool> isPlaying_ { false };
     AnalyserEngine analyser_;
     // Lock-free: LV2 setState may run on the audio thread, getState on the main thread.

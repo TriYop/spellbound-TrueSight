@@ -41,6 +41,7 @@ void feed (AnalyserEngine& engine, double seconds, Gen&& gen)
     {
         for (int i = 0; i < kBlock; ++i, ++frame)
             gen (frame, left[static_cast<size_t> (i)], right[static_cast<size_t> (i)]);
+        engine.processLoudness (channels, 2, kBlock);   // same order as run()
         engine.process (channels, 2, kBlock);
     }
 }
@@ -123,14 +124,88 @@ void reset_integrated_clears_true_peak()
 
     engine.resetIntegrated();
     checkFloorValues (engine.result.read());   // published immediately
+    CHECK (engine.result.read().integratedSeconds == 0.f);
+    CHECK (engine.result.read().lraLu == 0.f);
 
     feed (engine, 1.0, sineMinus23);           // accumulators really restarted
     const auto s = engine.result.read();
     CHECK_MSG (near (s.truePeakDbtp, -23.f, 0.5f), ("true peak " + std::to_string (s.truePeakDbtp)).c_str());
     CHECK_MSG (near (s.integratedLufs, -23.f, 0.5f), ("integrated " + std::to_string (s.integratedLufs)).c_str());
+}
 
-    engine.resetPeaks();                       // also covers the integrated reset
-    checkFloorValues (engine.result.read());
+void reset_integrated_restarts_width()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    IndependentNoise noise;
+    feed (engine, 4.0, noise);
+    engine.resetIntegrated();
+    feed (engine, 1.0, [&] (int f, float& l, float& r) { noise (f, l, r); r = l; });
+    // Not exactly -60: the crossover tails still hold some of the old side signal.
+    // Without the reset the 4 s of noise would keep every band near 0 dB.
+    for (float w : engine.result.read().widthDb)
+        CHECK_MSG (w < -10.f, ("width after reset " + std::to_string (w)).c_str());
+}
+
+void reset_peaks_keeps_integrated_true_peak_and_width()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    feed (engine, 4.0, IndependentNoise {});
+    const auto before = engine.result.read();
+
+    engine.resetPeaks();
+    const auto after = engine.result.read();
+    CHECK (after.integratedLufs == before.integratedLufs);
+    CHECK (after.truePeakDbtp == before.truePeakDbtp);
+    CHECK (after.integratedSeconds == before.integratedSeconds);
+    CHECK (after.widthDb == before.widthDb);
+
+    feed (engine, 0.1, [] (int, float& l, float& r) { l = r = 0.f; });
+    CHECK (near (engine.result.read().truePeakDbtp, before.truePeakDbtp, 0.01f));
+    CHECK (near (engine.result.read().integratedLufs, before.integratedLufs, 0.2f));
+}
+
+void silence_after_signal_floors_momentary_and_short_term_only()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    feed (engine, 5.0, sineMinus23);
+    const auto loud = engine.result.read();
+
+    // run() keeps feeding loudness while the signal gate skips process().
+    std::vector<float> zero (kBlock, 0.f);
+    const float* channels[2] = { zero.data(), zero.data() };
+    for (int b = 0; b < static_cast<int> (5.0 * kSampleRate / kBlock); ++b)
+        engine.processLoudness (channels, 2, kBlock);
+
+    const auto s = engine.result.read();
+    CHECK_MSG (s.momentaryLufs == -70.f, ("momentary " + std::to_string (s.momentaryLufs)).c_str());
+    CHECK_MSG (s.shortTermLufs == -70.f, ("short-term " + std::to_string (s.shortTermLufs)).c_str());
+    CHECK_MSG (near (s.integratedLufs, loud.integratedLufs, 0.2f), ("integrated " + std::to_string (s.integratedLufs)).c_str());
+    // Held, never lowered; the cut itself is a step that may interpolate a bit higher.
+    CHECK_MSG (s.truePeakDbtp >= loud.truePeakDbtp && s.truePeakDbtp < loud.truePeakDbtp + 1.f,
+               ("true peak " + std::to_string (s.truePeakDbtp)).c_str());
+    CHECK_MSG (near (s.integratedSeconds, 10.f, 0.02f), ("seconds " + std::to_string (s.integratedSeconds)).c_str());
+}
+
+void process_alone_does_not_feed_loudness()
+{
+    AnalyserEngine engine;
+    engine.prepare (kSampleRate, kBlock, 2);
+    std::vector<float> half (kBlock, 0.5f);
+    const float* channels[2] = { half.data(), half.data() };
+    for (int b = 0; b < 200; ++b)
+        engine.process (channels, 2, kBlock);
+
+    const auto s = engine.result.read();
+    CHECK (s.truePeakDbtp == -100.f);
+    CHECK (s.integratedSeconds == 0.f);
+}
+
+void default_snapshot_has_absent_width()
+{
+    for (float w : AnalysisResult::Snapshot {}.widthDb) CHECK (w == -1000.f);
 }
 
 void process_does_not_allocate()
@@ -147,8 +222,9 @@ void process_does_not_allocate()
     const auto before = gAllocations;
     for (int b = 0; b < 1000; ++b)   // crosses loudness hops and resonance hops
     {
+        engine.processLoudness (channels, 2, kBlock);
         engine.process (channels, 2, kBlock);
-        if (b == 500) engine.resetPeaks();   // also called from run()
+        if (b == 500) { engine.resetPeaks(); engine.resetIntegrated(); }   // also called from run()
     }
     const auto count = gAllocations - before;
     CHECK_MSG (count == 0, ("allocations " + std::to_string (count)).c_str());
@@ -220,6 +296,11 @@ int main()
     dual_mono_width_is_minus60_in_populated_bands();
     independent_noise_width_above_minus10_in_mid_bands();
     reset_integrated_clears_true_peak();
+    reset_integrated_restarts_width();
+    reset_peaks_keeps_integrated_true_peak_and_width();
+    silence_after_signal_floors_momentary_and_short_term_only();
+    process_alone_does_not_feed_loudness();
+    default_snapshot_has_absent_width();
     process_does_not_allocate();
 
     TEST_SUMMARY();

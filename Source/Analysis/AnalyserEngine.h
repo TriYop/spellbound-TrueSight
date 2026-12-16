@@ -18,16 +18,27 @@ class AnalyserEngine
 {
 public:
     void prepare (double sampleRate, int maxBlockSize, int numChannels);
+    // Band, level, correlation and width analysis. The plugin only calls this
+    // while there is signal.
     void process (const float* const* channelData, int numChannels, int numSamples);
+    // Loudness (M/S/I, LRA), true peak and PLR. Call on every block, silent
+    // ones included.
+    void processLoudness (const float* const* channelData, int numChannels, int numSamples) noexcept;
+
+    // Resets. Call from the audio thread (or while it is stopped), like process().
+    //
+    // Band peaks/averages, percentiles, correlation and resonances.
+    void resetPeaks();
+    // Integrated loudness, true peak, width and integrated duration, publishing
+    // their floor/absent values. Common only offers a full loudness reset, so
+    // momentary, short-term and LRA restart too.
+    void resetIntegrated();
+    // Filter and smoother state, as on prepare(). Includes resetIntegrated().
     void reset();
 
-    AnalysisResult result;
+    void suspend();   // stop the resonance-detector worker thread (PluginProcessor::releaseResources())
 
-    // Restarts integrated loudness, true peak and stereo width, and publishes
-    // their floor/absent values. Common only offers a full loudness reset, so
-    // momentary, short-term and LRA restart too. Also run by resetPeaks().
-    // Call from the audio thread (or while it is stopped), like process().
-    void resetIntegrated();
+    AnalysisResult result;
 
 private:
     void publishLoudness() noexcept;
@@ -85,6 +96,7 @@ private:
 
     double   sampleRate_        { 44100.0 };
     uint64_t samplesSinceReset_ { 0 };
+    uint64_t integratedSamples_ { 0 };   // since last resetIntegrated()
 
     // Pre-allocated mono downmix scratch buffer (was juce::AudioBuffer<float>).
     std::vector<float> monoScratch_;
@@ -94,8 +106,4 @@ private:
     // order) — it holds a reference to `result` and must stop before that reference
     // becomes dangling.
     ResonanceWorker resonance_ { result };
-
-public:
-    void resetPeaks();
-    void suspend();   // stop the resonance-detector worker thread (PluginProcessor::releaseResources())
 };

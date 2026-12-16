@@ -4,6 +4,7 @@
 #include <cstring>
 #include <iterator>
 #include <audioplugins/common/hui/ZoomState.h>
+#include "extra/ScopedDenormalDisable.hpp"
 
 START_NAMESPACE_DISTRHO
 
@@ -104,6 +105,7 @@ void TrueSightPluginAdapter::activate()
     analyser_.prepare(getSampleRate(), static_cast<int>(getBufferSize()), 2);
     analyser_.resetPeaks();
     wasPlaying_ = false;
+    wasTransportPlaying_ = false;
 }
 
 void TrueSightPluginAdapter::deactivate()
@@ -125,18 +127,25 @@ void TrueSightPluginAdapter::sampleRateChanged(const double newSampleRate)
 
 void TrueSightPluginAdapter::run(const float** inputs, float** outputs, uint32_t frames)
 {
+    const ScopedDenormalDisable noDenormals;
+
     selection_.tick();
 
     if (outputs[0] != inputs[0]) std::memcpy(outputs[0], inputs[0], sizeof(float) * frames);
     if (outputs[1] != inputs[1]) std::memcpy(outputs[1], inputs[1], sizeof(float) * frames);
 
-    // DPF has no JUCE-style getPlayHead()/PositionInfo abstraction exposed to
-    // Plugin directly for transport play-state in every format uniformly;
+    // Loudness and true peak restart when the host transport starts, and see
+    // every block so momentary/short-term fall back during silence.
+    const bool transportPlaying = getTimePosition().playing;
+    if (transportPlaying && !wasTransportPlaying_)
+        analyser_.resetIntegrated();
+    wasTransportPlaying_ = transportPlaying;
+    analyser_.processLoudness(outputs, 2, static_cast<int>(frames));
+
+    // Band statistics are not tied to the transport (not every host has one):
     // gate on signal level exactly like TrueSight's pre-migration Standalone
     // path did (see pre-DPF PluginProcessor.cpp's "Standalone
-    // (no playhead)" branch) -- simpler and format-uniform, at the cost of
-    // losing the DAW-transport-exact gating the JUCE version had when a host
-    // playhead was available. Revisit if DPF exposes transport state later.
+    // (no playhead)" branch) -- simpler and format-uniform.
     double sumSq = 0.0;
     for (uint32_t i = 0; i < frames; ++i)
         sumSq += static_cast<double>(outputs[0][i]) * outputs[0][i];

@@ -46,6 +46,7 @@ void AnalyserEngine::reset()
 void AnalyserEngine::resetIntegrated()
 {
     loudness_.reset();
+    integratedSamples_ = 0;
     publishLoudness();
 
     for (auto& w : width_) w.reset();
@@ -62,6 +63,9 @@ void AnalyserEngine::publishLoudness() noexcept
     result.shortTermLufs  .store (loudness_.shortTermLufs(), std::memory_order_relaxed);
     result.integratedLufs .store (integrated,                std::memory_order_relaxed);
     result.truePeakDbtp   .store (truePeak,                  std::memory_order_relaxed);
+    result.integratedSeconds.store (
+        static_cast<float> (static_cast<double> (integratedSamples_) / sampleRate_),
+        std::memory_order_relaxed);
     result.plrDb.store (audioplugins::common::analysis::plrDb (truePeak, integrated)
                             .value_or (AnalysisResult::kAbsent),
                         std::memory_order_relaxed);
@@ -81,7 +85,6 @@ void AnalyserEngine::resetPeaks()
     intBandBlockCount_ = 0;
 
     for (auto& h : bandRmsHistograms_) h.reset();
-    resetIntegrated();
     resonance_.requestReset();
     samplesSinceReset_ = 0;
 
@@ -100,6 +103,17 @@ void AnalyserEngine::resetPeaks()
 void AnalyserEngine::suspend()
 {
     resonance_.suspend();
+}
+
+void AnalyserEngine::processLoudness (const float* const* channelData, int numChannels, int numSamples) noexcept
+{
+    // No block-size clamp needed: loudness uses no prepare()-sized scratch buffer.
+    if (numChannels < 2 || numSamples <= 0)
+        return;
+
+    loudness_.processBlock (channelData[0], channelData[1], numSamples);
+    integratedSamples_ += static_cast<uint64_t> (numSamples);
+    publishLoudness();
 }
 
 void AnalyserEngine::process (const float* const* channelData, int numChannels, int numSamples)
@@ -209,9 +223,6 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
         result.peakOverallDbR       .store (toDb (peakOverallLinR_),  std::memory_order_relaxed);
         result.overallCorrelation   .store (smoothOverallCorr_,       std::memory_order_relaxed);
         result.integratedCorrelation.store (intCorr,                  std::memory_order_relaxed);
-
-        loudness_.processBlock (L, R, nSamples);
-        publishLoudness();
 
         // Mono downmix, handed off to the background resonance-detector thread via a
         // lock-free FIFO push (never blocks/allocates on this, the audio, thread).

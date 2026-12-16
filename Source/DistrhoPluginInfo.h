@@ -27,6 +27,7 @@
 #define DISTRHO_PLUGIN_WANT_PROGRAMS 0
 #define DISTRHO_PLUGIN_WANT_MIDI_INPUT 0
 #define DISTRHO_PLUGIN_WANT_LATENCY 0
+#define DISTRHO_PLUGIN_WANT_TIMEPOS 1   // transport start resets integrated loudness
 
 #define DISTRHO_PLUGIN_CLAP_ID "com.spellbound.truesight"
 #define DISTRHO_PLUGIN_CLAP_FEATURES "audio-effect", "analyzer", "utility"
