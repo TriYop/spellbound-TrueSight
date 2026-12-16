@@ -115,8 +115,67 @@ static void empty_library_is_safe()
     CHECK (sel.name() == "Kept");
 }
 
+static void shrunk_library_is_safe_before_resync()
+{
+    Fixture f ("sel_shrink"), small ("sel_shrink_small");
+    std::filesystem::remove (small.lib.dirs.userPresets() / "Bravo.xml");
+    std::filesystem::remove (small.lib.dirs.userPresets() / "Charlie.xml");
+    PresetSelection sel (f.mgr);
+    sel.select (2);
+    f.mgr.reload (small.lib.dirs);
+    CHECK (sel.index() >= -1 && sel.index() <= 2);
+    CHECK_MSG (sel.name() == "Charlie", "the name must not change just because the list did");
+}
+
+static void resync_follows_the_name_not_the_index()
+{
+    Fixture f ("sel_resync");
+    PresetSelection sel (f.mgr);
+    sel.select (1);                                   // Bravo
+    std::filesystem::remove (f.lib.dirs.userPresets() / "Alpha.xml");
+    f.mgr.reload (f.lib.dirs);
+    sel.resync();
+    CHECK (sel.index() == 0);
+    CHECK (sel.name() == "Bravo");
+    sel.setFromHost (999.f);                          // clamps to the new list
+    CHECK (sel.index() == 1);
+}
+
+static void resync_never_switches_a_removed_preset()
+{
+    Fixture f ("sel_resync_removed");
+    PresetSelection sel (f.mgr);
+    sel.select (2);                                   // Charlie
+    std::filesystem::remove (f.lib.dirs.userPresets() / "Charlie.xml");
+    f.mgr.reload (f.lib.dirs);
+    sel.resync();
+    CHECK (sel.index() == -1);
+    CHECK (sel.name() == "Charlie");
+    TempLibrary::write (f.lib.dirs.userPresets(), "Charlie");
+    f.mgr.reload (f.lib.dirs);
+    sel.resync();
+    CHECK (sel.index() == 2);
+}
+
+static void resync_selects_first_preset_when_none_was_ever_chosen()
+{
+    TempLibrary lib ("sel_resync_fresh");
+    PresetManager mgr;
+    mgr.reload (lib.dirs);
+    PresetSelection sel (mgr);
+    TempLibrary::write (lib.dirs.userPresets(), "Alpha");
+    mgr.reload (lib.dirs);
+    sel.resync();
+    CHECK (sel.index() == 0);
+    CHECK (sel.name() == "Alpha");
+}
+
 int main()
 {
+    shrunk_library_is_safe_before_resync();
+    resync_follows_the_name_not_the_index();
+    resync_never_switches_a_removed_preset();
+    resync_selects_first_preset_when_none_was_ever_chosen();
     fresh_selection_is_first_preset();
     host_index_is_clamped_to_list();
     restored_name_wins_over_restored_index();

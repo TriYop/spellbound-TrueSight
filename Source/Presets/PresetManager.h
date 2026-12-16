@@ -1,5 +1,4 @@
 #pragma once
-#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -14,7 +13,7 @@
 //
 // reload() does file I/O: never call it from the audio thread. It builds a
 // complete list and swaps it in, so a reader never sees a partial one.
-// getNumPresets() is lock-free and safe on the audio thread.
+// Every accessor locks briefly: none of them is for the audio thread.
 class PresetManager
 {
 public:
@@ -23,7 +22,7 @@ public:
     void reload (const audioplugins::common::analysis::SpellboundDirs& dirs);
     void reloadFromCurrentDirs();
 
-    int getNumPresets() const noexcept { return count_.load (std::memory_order_acquire); }
+    int getNumPresets() const { return static_cast<int> (snapshot()->size()); }
 
     // i must be in range; the reference is valid until the next reload().
     // Readers that can overlap a reload() must hold a snapshot() instead.
@@ -37,5 +36,4 @@ public:
 private:
     mutable std::mutex mutex_;   // guards list_ only
     std::shared_ptr<const PresetList> list_ = std::make_shared<const PresetList>();
-    std::atomic<int> count_ { 0 };
 };

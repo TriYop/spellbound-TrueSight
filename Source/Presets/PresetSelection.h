@@ -13,17 +13,26 @@
 // or at the start of the first run() (LV2), so restore() arms a guard that drops
 // that one index write and expires after two processed blocks.
 //
+// The index refers to the list the selection is bound to, not necessarily to the
+// library's newest one: after a PresetManager::reload(), call resync() to
+// re-resolve the selection by name. Until then name() is unaffected.
+//
 // index()/setFromHost()/tick() are lock-free (audio thread safe);
-// name()/restore() belong to the host's state thread.
+// name()/restore()/resync() allocate or lock and must stay off it.
 class PresetSelection
 {
 public:
     // The library must already be loaded.
     explicit PresetSelection (const PresetManager& library)
-        : library_ (library), index_ (library.getNumPresets() > 0 ? 0 : -1) {}
+        : library_ (library), bound_ (library.snapshot()),
+          count_ (static_cast<int> (bound_->size())), index_ (bound_->empty() ? -1 : 0) {}
 
     // -1 = no preset.
-    int index() const noexcept { return index_.load (std::memory_order_relaxed); }
+    int index() const noexcept
+    {
+        const int last = count_.load (std::memory_order_relaxed) - 1;
+        return std::min (index_.load (std::memory_order_relaxed), last);   // -1 when empty
+    }
 
     // Explicit user pick: always applies.
     void select (int i) noexcept
@@ -38,7 +47,7 @@ public:
         if (guardBlocks_.exchange (0, std::memory_order_relaxed) > 0)
             return;
         // Bound before the int conversion, which is undefined for huge values.
-        const float last = static_cast<float> (std::max (0, library_.getNumPresets() - 1));
+        const float last = static_cast<float> (std::max (0, count_.load (std::memory_order_relaxed) - 1));
         apply (static_cast<int> (std::clamp (value + 0.5f, 0.f, last)));
     }
 
@@ -55,17 +64,24 @@ public:
     {
         if (name == nullptr || *name == '\0')
             return;
-        remembered_ = name;
         guardBlocks_.store (kGuardBlocks, std::memory_order_relaxed);
-        index_.store (library_.indexOfName (remembered_), std::memory_order_relaxed);
+        const std::lock_guard<std::mutex> lock (mutex_);
+        bind (name);
+    }
+
+    // Moves to the library's current list, keeping the selected preset by name.
+    void resync()
+    {
+        const std::lock_guard<std::mutex> lock (mutex_);
+        bind (nameLocked());
     }
 
     // Name to persist. With no preset selected, the missing name is kept so
     // that reinstalling the preset brings it back.
     std::string name() const
     {
-        const int i = index();
-        return i >= 0 ? library_.getPreset (i).name : remembered_;
+        const std::lock_guard<std::mutex> lock (mutex_);
+        return nameLocked();
     }
 
 private:
@@ -73,11 +89,34 @@ private:
 
     void apply (int i) noexcept
     {
-        const int count = library_.getNumPresets();
+        const int count = count_.load (std::memory_order_relaxed);
         index_.store (count > 0 ? std::clamp (i, 0, count - 1) : -1, std::memory_order_relaxed);
     }
 
+    std::string nameLocked() const
+    {
+        const int i = index();
+        return i >= 0 && static_cast<size_t> (i) < bound_->size() ? (*bound_)[static_cast<size_t> (i)].name
+                                                                  : remembered_;
+    }
+
+    // An empty name (nothing ever chosen) selects the first preset.
+    void bind (std::string name)
+    {
+        bound_ = library_.snapshot();
+        remembered_ = std::move (name);
+        int found = remembered_.empty() && ! bound_->empty() ? 0 : -1;
+        for (size_t i = 0; found < 0 && i < bound_->size(); ++i)
+            if ((*bound_)[i].name == remembered_)
+                found = static_cast<int> (i);
+        count_.store (static_cast<int> (bound_->size()), std::memory_order_relaxed);
+        index_.store (found, std::memory_order_relaxed);
+    }
+
     const PresetManager& library_;
+    mutable std::mutex mutex_;   // guards bound_ and remembered_
+    std::shared_ptr<const PresetManager::PresetList> bound_;
+    std::atomic<int> count_;     // bound_->size(), for the audio thread
     std::atomic<int> index_;
     std::atomic<int> guardBlocks_ { 0 };
     std::string remembered_;

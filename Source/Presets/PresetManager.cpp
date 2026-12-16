@@ -9,7 +9,6 @@ void PresetManager::reload (const audioplugins::common::analysis::SpellboundDirs
     auto next = std::make_shared<const PresetList> (std::move (loaded));
 
     const std::lock_guard<std::mutex> lock (mutex_);
-    count_.store (static_cast<int> (next->size()), std::memory_order_release);
     list_ = std::move (next);
 }
 
