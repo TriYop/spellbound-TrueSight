@@ -61,3 +61,16 @@
 // one combined object. Referenced nowhere outside DPF's LV2 export code, so
 // this is safe for VST3/CLAP.
 #define DISTRHO_PLUGIN_AND_UI_IN_SINGLE_OBJECT 0
+
+// Append only: hosts store automation by index (and LV2 numbers its ports from
+// it), so kParameterPresetIndex must stay 0. Everything after it is an output.
+enum Parameters {
+    kParameterPresetIndex,
+    kParameterLufsM,        // momentary loudness, LUFS
+    kParameterLufsS,        // short-term loudness, LUFS
+    kParameterLufsI,        // integrated loudness, LUFS
+    kParameterTruePeak,     // dBTP
+    kParameterCorrelation,  // L/R correlation
+    kParameterScore,        // proximity to the preset, -1 = none
+    kParameterCount
+};

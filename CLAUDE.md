@@ -229,7 +229,10 @@ run()
 **Preset system:** `PresetManager` holds the library;
 `TrueSightPluginAdapter`'s single automatable parameter
 (`kParameterPresetIndex`, fixed range 0..1023, clamped to the library) is the
-DAW-facing selector. The DPF states are `zoom`, `preset` (name, wins over the
+DAW-facing selector. Six output parameters follow it (momentary / short-term /
+integrated LUFS, true peak, correlation, score); append only, so the selector
+stays at index 0. The score is -1 until the UI publishes one through
+`setScoreOverall()`, and whenever no preset is selected. The DPF states are `zoom`, `preset` (name, wins over the
 restored index; a missing preset means "no preset") and `lang` (stored, not
 used yet). `TrueSightUI` mirrors the plugin's actual selection in `uiIdle()`.
 Each preset defines the targets `deriveAdvice()` compares the live analysis

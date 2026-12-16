@@ -8,7 +8,6 @@
 
 START_NAMESPACE_DISTRHO
 
-enum Parameters { kParameterPresetIndex, kParameterCount };
 enum States { kStateZoom, kStatePreset, kStateLang, kStateCount };
 
 // Fixed: parameter metadata is static (the LV2 ttl is generated at build time),
@@ -57,6 +56,9 @@ public:
     int getSelectedPresetIndex() const noexcept { return selection_.index(); }
     // UI pick: unlike a host parameter write, never taken for a restore echo.
     void selectPreset(int index) noexcept { selection_.select(index); }
+    // Published by the UI, which computes the score; -1 = none. The UI must
+    // write -1 when it closes. Lock-free.
+    void setScoreOverall(float score) noexcept { scoreOverall_.store(score, std::memory_order_relaxed); }
     bool isCurrentlyPlaying() const noexcept { return isPlaying_.load(std::memory_order_relaxed); }
 
     // Overrides Plugin's protected getParameterValue()/setParameterValue(),
@@ -80,6 +82,7 @@ private:
     bool wasTransportPlaying_ = false;       // host transport
     std::atomic<bool> isPlaying_ { false };
     AnalyserEngine analyser_;
+    std::atomic<float> scoreOverall_ { -1.f };
     // Lock-free: LV2 setState may run on the audio thread, getState on the main thread.
     audioplugins::common::hui::ZoomStateHolder zoomState_;
 

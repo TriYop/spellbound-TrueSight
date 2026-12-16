@@ -13,6 +13,26 @@ namespace ZoomState = audioplugins::common::hui::ZoomState;
 constexpr const char* kPresetStateKey = "preset";
 constexpr const char* kLangStateKey   = "lang";
 constexpr const char* kLanguages[]    = { "", "fr", "en" };
+
+// The six output parameters, in enum order from kParameterLufsM. def is the
+// "nothing measured" value, also published instead of NaN/inf.
+struct OutputSpec { const char* name; const char* symbol; const char* unit; float min, max, def; };
+constexpr OutputSpec kOutputs[] = {
+    { "Momentary Loudness",  "lufs_m",      "LUFS",  -70.f,  10.f,  -70.f },
+    { "Short-term Loudness", "lufs_s",      "LUFS",  -70.f,  10.f,  -70.f },
+    { "Integrated Loudness", "lufs_i",      "LUFS",  -70.f,  10.f,  -70.f },
+    { "True Peak",           "true_peak",   "dBTP", -100.f,   6.f, -100.f },
+    { "Correlation",         "correlation", "",       -1.f,   1.f,    1.f },
+    { "Score",               "score",       "",       -1.f, 100.f,   -1.f },
+};
+static_assert(std::size(kOutputs) == kParameterCount - kParameterLufsM);
+
+float bounded(const std::atomic<float>& value, const uint32_t index) noexcept
+{
+    const OutputSpec& spec = kOutputs[index - kParameterLufsM];
+    const float v = value.load(std::memory_order_relaxed);
+    return std::isfinite(v) ? std::clamp(v, spec.min, spec.max) : spec.def;
+}
 }
 
 TrueSightPluginAdapter::TrueSightPluginAdapter()
@@ -79,6 +99,18 @@ void TrueSightPluginAdapter::setState(const char* key, const char* value)
 
 void TrueSightPluginAdapter::initParameter(const uint32_t index, Parameter& parameter)
 {
+    if (index >= kParameterLufsM && index < kParameterCount)
+    {
+        const OutputSpec& spec = kOutputs[index - kParameterLufsM];
+        parameter.hints  = kParameterIsOutput;
+        parameter.name   = spec.name;
+        parameter.symbol = spec.symbol;
+        parameter.unit   = spec.unit;
+        parameter.ranges.def = spec.def;
+        parameter.ranges.min = spec.min;
+        parameter.ranges.max = spec.max;
+        return;
+    }
     if (index != kParameterPresetIndex) return;
     parameter.hints  = kParameterIsAutomatable | kParameterIsInteger;
     parameter.name   = "Preset";
@@ -90,8 +122,26 @@ void TrueSightPluginAdapter::initParameter(const uint32_t index, Parameter& para
 
 float TrueSightPluginAdapter::getParameterValue(const uint32_t index) const
 {
-    // "No preset" has no parameter value of its own: report the range minimum.
-    return index == kParameterPresetIndex ? static_cast<float>(std::max(0, selection_.index())) : 0.f;
+    const AnalysisResult& r = analyser_.result;
+    switch (index)
+    {
+    case kParameterPresetIndex:
+        // "No preset" has no parameter value of its own: report the range minimum.
+        return static_cast<float>(std::max(0, selection_.index()));
+    case kParameterLufsM:       return bounded(r.momentaryLufs, index);
+    case kParameterLufsS:       return bounded(r.shortTermLufs, index);
+    case kParameterLufsI:       return bounded(r.integratedLufs, index);
+    case kParameterTruePeak:    return bounded(r.truePeakDbtp, index);
+    case kParameterCorrelation: return bounded(r.overallCorrelation, index);
+    case kParameterScore:
+    {
+        if (selection_.index() < 0)
+            return -1.f;
+        const float score = bounded(scoreOverall_, index);
+        return score < 0.f ? -1.f : score;   // nothing between "none" and 0
+    }
+    default:                    return 0.f;
+    }
 }
 
 void TrueSightPluginAdapter::setParameterValue(const uint32_t index, const float value)

@@ -66,3 +66,17 @@ add_truesight_test(test_preset_selection
     test_preset_selection.cpp
     ${CMAKE_SOURCE_DIR}/Source/Presets/PresetManager.cpp
     AudioPluginsCommon::analysis)
+
+# Builds the adapter against DPF's plugin core so parameters are tested through
+# the same PluginExporter the format wrappers use.
+add_truesight_test(test_adapter_outputs
+    test_adapter_outputs.cpp
+    ${CMAKE_SOURCE_DIR}/Source/TrueSightPluginAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Analysis/AnalyserEngine.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Analysis/ResonanceWorker.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Analysis/ResonancePeakMath.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Presets/PresetManager.cpp
+    ${dpf_SOURCE_DIR}/distrho/src/DistrhoPlugin.cpp
+    AudioPluginsCommon::hui AudioPluginsCommon::dsp AudioPluginsCommon::analysis
+    AudioPluginsCommon::io ${TRUESIGHT_ATOMIC_LIB})
+target_include_directories(test_adapter_outputs PRIVATE ${dpf_SOURCE_DIR}/distrho)
