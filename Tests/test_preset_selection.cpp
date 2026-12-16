@@ -199,8 +199,43 @@ static void host_is_told_only_about_a_real_index_change()
     CHECK (presetIndexToNotify (-1, 0) == 0);
 }
 
+// CLAP hosts (and clap-validator's param-set-events) read back the value they
+// wrote: the parameter echoes the host's request even when the library clamps
+// the selection, and follows the selection again after any other change.
+static void parameter_echoes_the_host_request()
+{
+    TempLibrary lib ("sel_param_empty");
+    PresetManager mgr;
+    mgr.reload (lib.dirs);
+    PresetSelection empty (mgr);
+    CHECK (empty.parameterValue() == 0);              // the range minimum
+    empty.setFromHost (517.f);
+    CHECK (empty.index() == -1);
+    CHECK (empty.parameterValue() == 517);
+
+    Fixture f ("sel_param");
+    PresetSelection sel (f.mgr);
+    CHECK (sel.parameterValue() == 0);
+    sel.setFromHost (999.f);
+    CHECK (sel.index() == 2);
+    CHECK (sel.parameterValue() == 999);
+    sel.setFromHost (-4.f);
+    CHECK (sel.parameterValue() == 0);
+    sel.select (1);
+    CHECK_MSG (sel.parameterValue() == 1, "a UI pick replaces the host request");
+    sel.setFromHost (7.f);
+    sel.restore ("Charlie");
+    CHECK_MSG (sel.parameterValue() == 2, "a restored name replaces the host request");
+    sel.setFromHost (0.f);                            // stale index, dropped
+    CHECK (sel.parameterValue() == 2);
+    sel.setFromHost (9.f);
+    sel.resync();
+    CHECK_MSG (sel.parameterValue() == 2, "a resync reports the re-resolved selection");
+}
+
 int main()
 {
+    parameter_echoes_the_host_request();
     host_is_told_only_about_a_real_index_change();
     view_pairs_the_index_with_the_bound_list();
     shrunk_library_is_safe_before_resync();

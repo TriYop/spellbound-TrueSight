@@ -68,6 +68,10 @@ Known limits:
 - Host automation on the preset parameter overrides the restored name (only the
   single index write that accompanies a state restore is ignored).
 - A saved name missing from the library means "no preset"; the name is kept.
+- The preset parameter reads back the host's last write as written (CLAP hosts
+  and clap-validator expect that), even when the library clamps the selection
+  to its last preset; a UI pick, restore or Rescan makes it follow the
+  selection again.
 - Integrated loudness, true peak and width reset on host transport start or
   the Reset button (and when the plugin is re-prepared). Silence or a stopped
   transport alone does not reset them; a host without transport information

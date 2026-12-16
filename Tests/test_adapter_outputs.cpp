@@ -242,8 +242,22 @@ static void short_term_plr_freezes_in_silence()
     h.plugin.deactivate();
 }
 
+// clap-validator param-set-events: a host write must read back, even when the
+// (here one-preset) library clamps the selection.
+static void preset_parameter_reads_back_host_write()
+{
+    Host h;
+    CHECK (h.value (kParameterPresetIndex) == 0.f);
+    h.plugin.setParameterValue (kParameterPresetIndex, 517.f);
+    CHECK (h.value (kParameterPresetIndex) == 517.f);
+    CHECK (h.adapter().getSelectedPresetIndex() == 0);   // Alpha, clamped
+    h.plugin.setParameterValue (kParameterPresetIndex, 5000.f);
+    CHECK (h.value (kParameterPresetIndex) == static_cast<float> (kMaxPresetIndex));
+}
+
 int main()
 {
+    preset_parameter_reads_back_host_write();
     short_term_plr_freezes_in_silence();
     reset_request_is_applied_by_the_next_run();
     rescan_keeps_the_selected_preset_by_name();

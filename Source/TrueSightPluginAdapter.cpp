@@ -125,8 +125,7 @@ float TrueSightPluginAdapter::getParameterValue(const uint32_t index) const
     switch (index)
     {
     case kParameterPresetIndex:
-        // "No preset" has no parameter value of its own: report the range minimum.
-        return static_cast<float>(std::max(0, selection_.index()));
+        return static_cast<float>(selection_.parameterValue());
     case kParameterLufsM:       return bounded(r.momentaryLufs, index);
     case kParameterLufsS:       return bounded(r.shortTermLufs, index);
     case kParameterLufsI:       return bounded(r.integratedLufs, index);
@@ -146,7 +145,7 @@ float TrueSightPluginAdapter::getParameterValue(const uint32_t index) const
 void TrueSightPluginAdapter::setParameterValue(const uint32_t index, const float value)
 {
     if (index == kParameterPresetIndex)
-        selection_.setFromHost(value);
+        selection_.setFromHost(value, kMaxPresetIndex);
 }
 
 void TrueSightPluginAdapter::activate()

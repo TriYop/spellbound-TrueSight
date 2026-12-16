@@ -25,7 +25,7 @@ inline std::optional<int> presetIndexToNotify (int before, int after) noexcept
 // library's newest one: after a PresetManager::reload(), call resync() to
 // re-resolve the selection by name. Until then name() is unaffected.
 //
-// index()/setFromHost()/tick() are lock-free (audio thread safe);
+// index()/parameterValue()/setFromHost()/tick() are lock-free (audio thread safe);
 // name()/restore()/resync()/view() allocate or lock and must stay off it.
 class PresetSelection
 {
@@ -42,21 +42,33 @@ public:
         return std::min (index_.load (std::memory_order_relaxed), last);   // -1 when empty
     }
 
+    // The index parameter's value: the host's last write as written (a host
+    // reads back what it set, even when the library clamps the selection),
+    // otherwise the selection, with "no preset" reported as 0 (range minimum).
+    int parameterValue() const noexcept
+    {
+        const int requested = hostValue_.load (std::memory_order_relaxed);
+        return requested >= 0 ? requested : std::max (0, index());
+    }
+
     // Explicit user pick: always applies.
     void select (int i) noexcept
     {
         guardBlocks_.store (0, std::memory_order_relaxed);
+        hostValue_.store (kFollowSelection, std::memory_order_relaxed);
         apply (i);
     }
 
-    // Host parameter write (automation or restore).
-    void setFromHost (float value) noexcept
+    // Host parameter write (automation or restore). maxValue is the top of the
+    // parameter range; the selection itself is clamped to the bound list.
+    void setFromHost (float value, int maxValue = kMaxHostValue) noexcept
     {
         if (guardBlocks_.exchange (0, std::memory_order_relaxed) > 0)
             return;
-        // Bound before the int conversion, which is undefined for huge values.
-        const float last = static_cast<float> (std::max (0, count_.load (std::memory_order_relaxed) - 1));
-        apply (static_cast<int> (std::clamp (value + 0.5f, 0.f, last)));
+        // Bound before the int conversions, which are undefined for huge values.
+        const int requested = static_cast<int> (std::clamp (value + 0.5f, 0.f, static_cast<float> (maxValue)));
+        hostValue_.store (requested, std::memory_order_relaxed);
+        apply (std::min (requested, std::max (0, count_.load (std::memory_order_relaxed) - 1)));
     }
 
     // Once per processed block.
@@ -107,6 +119,8 @@ public:
 
 private:
     static constexpr int kGuardBlocks = 2;
+    static constexpr int kFollowSelection = -1;     // hostValue_: no pending host write
+    static constexpr int kMaxHostValue = 1 << 20;   // keeps value + 0.5f exact
 
     void apply (int i) noexcept
     {
@@ -124,6 +138,7 @@ private:
     // An empty name (nothing ever chosen) selects the first preset.
     void bind (std::string name)
     {
+        hostValue_.store (kFollowSelection, std::memory_order_relaxed);
         bound_ = library_.snapshot();
         remembered_ = std::move (name);
         int found = remembered_.empty() && ! bound_->empty() ? 0 : -1;
@@ -140,5 +155,6 @@ private:
     std::atomic<int> count_;     // bound_->size(), for the audio thread
     std::atomic<int> index_;
     std::atomic<int> guardBlocks_ { 0 };
+    std::atomic<int> hostValue_ { kFollowSelection };
     std::string remembered_;
 };
