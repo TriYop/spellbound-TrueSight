@@ -1,4 +1,5 @@
 #include "AnalyserEngine.h"
+#include "audioplugins/common/analysis/Plr.h"
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
@@ -19,6 +20,7 @@ void AnalyserEngine::prepare (double sampleRate, int maxBlockSize, int numChanne
 
     sampleRate_ = sampleRate;
     loudness_.prepare (sampleRate);
+    shortPeak_.prepare (sampleRate);
     resonance_.prepare (sampleRate);
 
     reset();
@@ -33,13 +35,51 @@ void AnalyserEngine::reset()
     smoothCorr_.fill   (1.f);
     smoothCrestL_.fill (1.f);
     smoothCrestR_.fill (1.f);
+    shortPowL_.fill (0.f);
+    shortPowR_.fill (0.f);
+    shortOverallPowL_ = shortOverallPowR_ = 0.f;
+    for (auto& w : shortWidth_) w.reset();
+    for (auto& a : result.shortWidthDb) a.store (AnalysisResult::kAbsent, std::memory_order_relaxed);
     intBandSumL2_.fill (0.0);
     intBandSumR2_.fill (0.0);
     intBandBlockCount_ = 0;
 
     for (auto& h : bandRmsHistograms_) h.reset();
-    loudness_.reset();
+    resetIntegrated();
     samplesSinceReset_ = 0;
+}
+
+void AnalyserEngine::resetIntegrated()
+{
+    loudness_.reset();
+    shortPeak_.reset();
+    integratedSamples_ = 0;
+    publishLoudness();
+    result.shortPlrDb.store (AnalysisResult::kAbsent, std::memory_order_relaxed);
+
+    for (auto& w : width_) w.reset();
+    for (auto& a : result.widthDb) a.store (AnalysisResult::kAbsent, std::memory_order_relaxed);
+}
+
+void AnalyserEngine::publishLoudness() noexcept
+{
+    const float integrated = loudness_.integratedLufs();
+    const float truePeak   = loudness_.truePeakDbtp();
+
+    result.lraLu          .store (loudness_.getLraLu(),      std::memory_order_relaxed);
+    result.momentaryLufs  .store (loudness_.momentaryLufs(), std::memory_order_relaxed);
+    result.shortTermLufs  .store (loudness_.shortTermLufs(), std::memory_order_relaxed);
+    result.integratedLufs .store (integrated,                std::memory_order_relaxed);
+    result.truePeakDbtp   .store (truePeak,                  std::memory_order_relaxed);
+    result.integratedSeconds.store (
+        static_cast<float> (static_cast<double> (integratedSamples_) / sampleRate_),
+        std::memory_order_relaxed);
+    result.plrDb.store (audioplugins::common::analysis::plrDb (truePeak, integrated)
+                            .value_or (AnalysisResult::kAbsent),
+                        std::memory_order_relaxed);
+
+    // The short-term PLR is published by process() only, see there.
+    result.shortTruePeakDbtp.store (shortPeak_.peakDbtp(), std::memory_order_relaxed);
 }
 
 void AnalyserEngine::resetPeaks()
@@ -56,7 +96,6 @@ void AnalyserEngine::resetPeaks()
     intBandBlockCount_ = 0;
 
     for (auto& h : bandRmsHistograms_) h.reset();
-    loudness_.reset();
     resonance_.requestReset();
     samplesSinceReset_ = 0;
 
@@ -64,9 +103,10 @@ void AnalyserEngine::resetPeaks()
     for (auto& a : result.peakRmsDbR) a.store (-100.f, std::memory_order_relaxed);
     result.peakOverallDbL       .store (-100.f, std::memory_order_relaxed);
     result.peakOverallDbR       .store (-100.f, std::memory_order_relaxed);
+    result.avgOverallRmsDbL     .store (-100.f, std::memory_order_relaxed);
+    result.avgOverallRmsDbR     .store (-100.f, std::memory_order_relaxed);
     result.integratedCorrelation.store (1.f,    std::memory_order_relaxed);
     result.secondsSinceReset    .store (0.f,    std::memory_order_relaxed);
-    result.lraLu                .store (0.f,    std::memory_order_relaxed);
 
     for (auto& a : result.p10RmsDb) a.store (-100.f, std::memory_order_relaxed);
     for (auto& a : result.p50RmsDb) a.store (-100.f, std::memory_order_relaxed);
@@ -76,6 +116,18 @@ void AnalyserEngine::resetPeaks()
 void AnalyserEngine::suspend()
 {
     resonance_.suspend();
+}
+
+void AnalyserEngine::processLoudness (const float* const* channelData, int numChannels, int numSamples) noexcept
+{
+    // No block-size clamp needed: loudness uses no prepare()-sized scratch buffer.
+    if (numChannels < 2 || numSamples <= 0)
+        return;
+
+    loudness_.processBlock (channelData[0], channelData[1], numSamples);
+    shortPeak_.process (channelData[0], channelData[1], numSamples);
+    integratedSamples_ += static_cast<uint64_t> (numSamples);
+    publishLoudness();
 }
 
 void AnalyserEngine::process (const float* const* channelData, int numChannels, int numSamples)
@@ -92,6 +144,10 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
 
     if (nSamples == 0 || nChannels < 2)
         return;
+
+    // 3 s window, exact for this block's length.
+    const float shortAlpha = static_cast<float> (std::exp (-nSamples / (kShortTermSeconds * sampleRate_)));
+    const auto powToDb = [] (float pow) { return pow > 1e-14f ? 10.f * std::log10 (pow) : -100.f; };
 
     // Captures smooth/peak state by reference for use in the store lambda below.
     auto storeBand = [&] (size_t i, const float* L, const float* R)
@@ -112,6 +168,11 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
         const float crestR = rmsR > 1e-7f ? peakR / rmsR : 1.f;
         smoothCrestL_[i] = crestAlpha_ * smoothCrestL_[i] + (1.f - crestAlpha_) * crestL;
         smoothCrestR_[i] = crestAlpha_ * smoothCrestR_[i] + (1.f - crestAlpha_) * crestR;
+
+        shortPowL_[i] = shortAlpha * shortPowL_[i] + (1.f - shortAlpha) * rmsL * rmsL;
+        shortPowR_[i] = shortAlpha * shortPowR_[i] + (1.f - shortAlpha) * rmsR * rmsR;
+        result.shortRmsDbL[i].store (powToDb (shortPowL_[i]), std::memory_order_relaxed);
+        result.shortRmsDbR[i].store (powToDb (shortPowR_[i]), std::memory_order_relaxed);
 
         if (smoothRmsL_[i] > peakRmsLinL_[i]) peakRmsLinL_[i] = smoothRmsL_[i];
         if (smoothRmsR_[i] > peakRmsLinR_[i]) peakRmsLinR_[i] = smoothRmsR_[i];
@@ -164,6 +225,11 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
         smoothOverallR_    = rmsAlpha_  * smoothOverallR_    + (1.f - rmsAlpha_)  * rawR;
         smoothOverallCorr_ = corrAlpha_ * smoothOverallCorr_ + (1.f - corrAlpha_) * rawCorr;
 
+        shortOverallPowL_ = shortAlpha * shortOverallPowL_ + (1.f - shortAlpha) * rawL * rawL;
+        shortOverallPowR_ = shortAlpha * shortOverallPowR_ + (1.f - shortAlpha) * rawR * rawR;
+        result.shortOverallRmsDbL.store (powToDb (shortOverallPowL_), std::memory_order_relaxed);
+        result.shortOverallRmsDbR.store (powToDb (shortOverallPowR_), std::memory_order_relaxed);
+
         if (smoothOverallL_ > peakOverallLinL_) peakOverallLinL_ = smoothOverallL_;
         if (smoothOverallR_ > peakOverallLinR_) peakOverallLinR_ = smoothOverallR_;
 
@@ -186,9 +252,6 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
         result.overallCorrelation   .store (smoothOverallCorr_,       std::memory_order_relaxed);
         result.integratedCorrelation.store (intCorr,                  std::memory_order_relaxed);
 
-        loudness_.processBlock (L, R, nSamples);
-        result.lraLu.store (loudness_.getLraLu(), std::memory_order_relaxed);
-
         // Mono downmix, handed off to the background resonance-detector thread via a
         // lock-free FIFO push (never blocks/allocates on this, the audio, thread).
         float* mono = monoScratch_.data();
@@ -204,11 +267,35 @@ void AnalyserEngine::process (const float* const* channelData, int numChannels, 
     splitter_.process (splitterInput_, splitterBands_, nSamples);
 
     for (size_t i = 0; i < static_cast<size_t> (BandConfig::numBands); ++i)
-        storeBand (i, splitterBands_[i][0].data(), splitterBands_[i][1].data());
+    {
+        const float* bandL = splitterBands_[i][0].data();
+        const float* bandR = splitterBands_[i][1].data();
+        storeBand (i, bandL, bandR);
+
+        width_[i].addBlock (bandL, bandR, nSamples);
+        result.widthDb[i].store (width_[i].widthDb().value_or (AnalysisResult::kAbsent),
+                                 std::memory_order_relaxed);
+
+        shortWidth_[i].addBlock (bandL, bandR, nSamples, shortAlpha);
+        result.shortWidthDb[i].store (shortWidth_[i].widthDb().value_or (AnalysisResult::kAbsent),
+                                      std::memory_order_relaxed);
+    }
 
     ++intBandBlockCount_;
 
     samplesSinceReset_ += static_cast<uint64_t> (nSamples);
+
+    // Live PLR: 3 s peak hold against the 3 s short-term loudness (both fed by
+    // processLoudness(), which runs first). Published here, on gated signal
+    // blocks only, so it freezes in silence like the other 3 s meters instead
+    // of rising while the loudness falls under a still-held peak.
+    result.shortPlrDb.store (audioplugins::common::analysis::plrDb (shortPeak_.peakDbtp(), loudness_.shortTermLufs())
+                                 .value_or (AnalysisResult::kAbsent),
+                             std::memory_order_relaxed);
+    // Broadband mean square since resetPeaks(), from the correlation sums.
+    const double n = static_cast<double> (samplesSinceReset_);
+    result.avgOverallRmsDbL.store (powToDb (static_cast<float> (intSumL2_ / n)), std::memory_order_relaxed);
+    result.avgOverallRmsDbR.store (powToDb (static_cast<float> (intSumR2_ / n)), std::memory_order_relaxed);
     result.secondsSinceReset.store (
         static_cast<float> (static_cast<double> (samplesSinceReset_) / sampleRate_),
         std::memory_order_relaxed);

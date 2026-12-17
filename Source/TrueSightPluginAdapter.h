@@ -2,12 +2,19 @@
 #include "DistrhoPlugin.hpp"
 #include "Analysis/AnalyserEngine.h"
 #include "Presets/PresetManager.h"
+#include "Presets/PresetSelection.h"
 #include "audioplugins/common/hui/ZoomController.h"
 #include <atomic>
+#include <string>
 
 START_NAMESPACE_DISTRHO
 
-enum Parameters { kParameterPresetIndex, kParameterCount };
+enum States { kStateZoom, kStatePreset, kStateLang, kStateCount };
+
+// Fixed: parameter metadata is static (the LV2 ttl is generated at build time),
+// so it must not depend on the size of the user's preset library. Values past
+// the end of the library are clamped.
+constexpr int kMaxPresetIndex = 1023;
 
 class TrueSightPluginAdapter : public Plugin
 {
@@ -46,6 +53,28 @@ protected:
 public:
     const AnalysisResult& getAnalysisResult() const noexcept { return analyser_.result; }
     const PresetManager& getPresetManager() const noexcept { return presetManager_; }
+    // -1 = no preset (empty library, or the remembered preset is gone).
+    int getSelectedPresetIndex() const noexcept { return selection_.index(); }
+    // The selection's bound list with the index into it (see PresetSelection::view()).
+    PresetSelection::View getPresetView() const { return selection_.view(); }
+    // Re-reads the library (file I/O: UI thread only, never run()) and keeps
+    // the selected preset by name; a vanished preset becomes "no preset".
+    // Inline: the UI module does not link the DSP sources (see CMakeLists.txt).
+    void rescanPresets()
+    {
+        presetManager_.reloadFromCurrentDirs();
+        selection_.resync();
+    }
+    // Asks run() to reset peaks and integrated values on its next block. Lock-free.
+    void requestReset() noexcept { resetRequested_.store(true, std::memory_order_relaxed); }
+    // "fr", "en", or "" when never chosen (the UI then follows the locale).
+    std::string getLanguageState() const { return kLanguages[language_.load(std::memory_order_relaxed)]; }
+    // UI pick: unlike a host parameter write, never taken for a restore echo.
+    void selectPreset(int index) noexcept { selection_.select(index); }
+    // Published by the UI, which computes the score; -1 = none. It is the live
+    // (3 s) score, not the stable one, and holds its last value during silence. The UI must
+    // write -1 when it closes. Lock-free.
+    void setScoreOverall(float score) noexcept { scoreOverall_.store(score, std::memory_order_relaxed); }
     bool isCurrentlyPlaying() const noexcept { return isPlaying_.load(std::memory_order_relaxed); }
 
     // Overrides Plugin's protected getParameterValue()/setParameterValue(),
@@ -62,11 +91,16 @@ public:
     void setParameterValue(uint32_t index, float value) override;
 
 private:
+    static constexpr const char* kLanguages[] = { "", "fr", "en" };
     PresetManager presetManager_;
-    int presetIndex_ = 0;
-    bool wasPlaying_ = false;
+    PresetSelection selection_;   // must follow presetManager_
+    std::atomic<int> language_ { 0 };   // index into kLanguages
+    bool wasPlaying_ = false;                // signal gate
+    bool wasTransportPlaying_ = false;       // host transport
     std::atomic<bool> isPlaying_ { false };
     AnalyserEngine analyser_;
+    std::atomic<float> scoreOverall_ { -1.f };
+    std::atomic<bool> resetRequested_ { false };
     // Lock-free: LV2 setState may run on the audio thread, getState on the main thread.
     audioplugins::common::hui::ZoomStateHolder zoomState_;
 

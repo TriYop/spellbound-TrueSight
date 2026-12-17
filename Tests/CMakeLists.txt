@@ -28,7 +28,7 @@ add_truesight_test(test_band_config test_band_config.cpp AudioPluginsCommon::ana
 
 add_truesight_test(test_preset_conversion test_preset_conversion.cpp AudioPluginsCommon::analysis)
 target_compile_definitions(test_preset_conversion PRIVATE
-    TRUESIGHT_PRESETS_DIR="${CMAKE_SOURCE_DIR}/Presets")
+    TRUESIGHT_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
 add_truesight_test(test_loudness_golden test_loudness_golden.cpp AudioPluginsCommon::analysis)
 
@@ -50,6 +50,12 @@ add_truesight_test(test_advice_adapter_golden
     ${CMAKE_SOURCE_DIR}/Source/Analysis/AdviceAdapter.cpp
     AudioPluginsCommon::analysis)
 
+add_truesight_test(test_advice_panel_model
+    test_advice_panel_model.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Analysis/AdvicePanelModel.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Analysis/AdviceAdapter.cpp
+    AudioPluginsCommon::analysis)
+
 add_truesight_test(test_analyser_engine
     test_analyser_engine.cpp
     ${CMAKE_SOURCE_DIR}/Source/Analysis/AnalyserEngine.cpp
@@ -60,6 +66,23 @@ add_truesight_test(test_analyser_engine
 add_truesight_test(test_preset_manager
     test_preset_manager.cpp
     ${CMAKE_SOURCE_DIR}/Source/Presets/PresetManager.cpp
-    ${CMAKE_BINARY_DIR}/generated/EmbeddedPresets.cpp
     AudioPluginsCommon::analysis)
-target_include_directories(test_preset_manager PRIVATE ${CMAKE_BINARY_DIR}/generated)
+
+add_truesight_test(test_preset_selection
+    test_preset_selection.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Presets/PresetManager.cpp
+    AudioPluginsCommon::analysis)
+
+# Builds the adapter against DPF's plugin core so parameters are tested through
+# the same PluginExporter the format wrappers use.
+add_truesight_test(test_adapter_outputs
+    test_adapter_outputs.cpp
+    ${CMAKE_SOURCE_DIR}/Source/TrueSightPluginAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Analysis/AnalyserEngine.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Analysis/ResonanceWorker.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Analysis/ResonancePeakMath.cpp
+    ${CMAKE_SOURCE_DIR}/Source/Presets/PresetManager.cpp
+    ${dpf_SOURCE_DIR}/distrho/src/DistrhoPlugin.cpp
+    AudioPluginsCommon::hui AudioPluginsCommon::dsp AudioPluginsCommon::analysis
+    AudioPluginsCommon::io ${TRUESIGHT_ATOMIC_LIB})
+target_include_directories(test_adapter_outputs PRIVATE ${dpf_SOURCE_DIR}/distrho)

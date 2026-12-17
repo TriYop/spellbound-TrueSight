@@ -39,5 +39,13 @@ int main() {
     CHECK_MSG(std::abs(la.getLraLu() - 14.f) < 0.1f,
               "LRA after loud segment should match the pre-migration reference");
 
+    // M/S/I and true peak of the same stream. The last 4 s are a -6 dBFS
+    // (amplitude 0.5) stereo 1 kHz sine: -6.02 LUFS momentary and short-term.
+    // Integrated gates out the -20 LUFS half (more than 10 LU below the mean).
+    CHECK_MSG(std::abs(la.momentaryLufs() + 6.0f) < 0.2f, "momentary after loud segment");
+    CHECK_MSG(std::abs(la.shortTermLufs() + 6.0f) < 0.2f, "short-term after loud segment");
+    CHECK_MSG(std::abs(la.integratedLufs() + 6.2f) < 0.4f, "integrated is relative-gated");
+    CHECK_MSG(std::abs(la.truePeakDbtp() + 6.0f) < 0.2f, "true peak of a 0.5 sine");
+
     TEST_SUMMARY();
 }

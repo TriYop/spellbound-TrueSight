@@ -13,9 +13,70 @@ TrueSight is a realtime audio analyzer DAW plugin (pre-mastering indicator) that
 - **Spectrum fullness**: Coverage gaps across the frequency spectrum
 - **Energy levels**: Dynamic range and energy distribution issues
 
-## Presets / Genre Targets
+## Reference preset library (XDG)
 
-The plugin ships a curated library of reference presets built from real analyzed tracks (`Presets/*.xml`, embedded at build time — see `CMakeLists.txt`'s `TRUESIGHT_PRESET_FILES` glob). Each preset defines the expected per-band levels, mono compatibility tolerances, and energy ranges for that reference material. The library is generated with `tools/preset-builder` (see that tool's README) and is expected to grow over time rather than stay fixed to a small archetype list — check `Presets/` for the current set.
+No preset is embedded in the plugin or installed by its packages. The user
+builds reference presets with Codex/MasterTweak (or exports them from
+MixAdvice) into `~/.local/share/spellbound/presets`. Each one is a MixAdvice
+XML file (Common's `PresetIO`) with per-band levels, mono compatibility
+tolerances and energy ranges. With an empty library the plugin shows its
+measurements and no advice.
+
+Folders are resolved by Common's `SpellboundDirs`; on a duplicate name the
+first one listed wins:
+
+1. user: `$XDG_DATA_HOME/spellbound/presets` (default `~/.local/share/...`)
+2. system: `/usr/share/spellbound/presets`
+3. legacy, read-only: `~/.config/MixAdvice/Presets`
+
+(Windows/macOS equivalents also come from `SpellboundDirs`.) The library is
+read when the plugin is instantiated and again on Rescan.
+
+## Parameters and states
+
+Parameters are append only (hosts store automation by index, LV2 numbers its
+ports from it):
+
+| Index | Parameter | Symbol | Range | "Nothing measured" |
+|---|---|---|---|---|
+| 0 | Preset (input, automatable) | `preset` | 0..1023, clamped to the library | - |
+| 1 | Momentary Loudness (output) | `lufs_m` | -70..10 LUFS | -70 |
+| 2 | Short-term Loudness (output) | `lufs_s` | -70..10 LUFS | -70 |
+| 3 | Integrated Loudness (output) | `lufs_i` | -70..10 LUFS | -70 |
+| 4 | True Peak (output) | `true_peak` | -100..6 dBTP | -100 |
+| 5 | Correlation (output) | `correlation` | -1..1 | 1 |
+| 6 | Score (output) | `score` | -1..100 | -1 |
+
+The score is -1 until the UI publishes one through `setScoreOverall()` (so also
+with the UI closed), and whenever no preset is selected. It is the live score
+(3 s window for tonal balance, width and PLR; integrated loudness and LRA), not
+the stable one; the 3 s band meters only run while there is signal, so during
+silence the live score holds its last value rather than falling. The stable
+score (integrated values) shows in the panel once both `integratedSeconds` and
+`secondsSinceReset` reach 30 s.
+
+| State | Content |
+|---|---|
+| `preset` | name of the selected preset; wins over the restored index |
+| `lang` | `fr`/`en`; empty = follow the locale (LC_ALL, LC_MESSAGES, then LANG) |
+| `zoom` | zoom pill index, `0`..`3` (1x/1.2x/1.5x/2x) |
+
+Known limits:
+
+- Projects saved by earlier builds store only a preset index, which now points
+  into the user's own library: re-select the preset after loading them.
+- Host automation on the preset parameter overrides the restored name (only the
+  single index write that accompanies a state restore is ignored).
+- A saved name missing from the library means "no preset"; the name is kept.
+- The preset parameter reads back the host's last write as written (CLAP hosts
+  and clap-validator expect that), even when the library clamps the selection
+  to its last preset; a UI pick, restore or Rescan makes it follow the
+  selection again.
+- Integrated loudness, true peak and width reset on host transport start or
+  the Reset button (and when the plugin is re-prepared). Silence or a stopped
+  transport alone does not reset them; a host without transport information
+  only offers the button.
+- The window is 760x760, so the 1.5x and 2x zoom steps exceed a 1080p screen.
 
 ## Build Commands
 
@@ -46,11 +107,11 @@ no clap-juce-extensions):
 
 - **DPF**, pinned to a commit SHA on `main` (DPF has no tagged releases) —
   see `AUDIOPLUGINS_DPF_GIT_TAG` in `CMakeLists.txt` for the exact commit,
-  shared with the sibling Hex/Pugilist repos that migrated first. Two small
-  patches are applied at configure time (`cmake/patches/dpf-clap-*.patch`,
-  both real CLAP-validator-caught bugs, not yet reported upstream).
+  shared with the sibling Hex/Pugilist repos that migrated first. Three small
+  patches are applied at configure time (`cmake/patches/`: two
+  CLAP-validator-caught bugs not yet reported upstream, and LV2 `ui:resize`).
 - **`AudioPluginsCommon`** (`github.com/TriYop/spellbound-common`, private
-  repo), pinned to tag `v0.14.0` — provides the shared DSP (`SevenBandSplitter`
+  repo), pinned to tag `v0.20.0` — provides the shared DSP (`SevenBandSplitter`
   etc.), analysis (`AdviceSet`/`deriveAdvice`/`ResonancePeakPicker`), and HUI
   (`hui::dgl::SpectrumMeter`/`CorrelationGauge`/`PresetSelector`/`AdviceLabel`)
   libraries. No local patch is needed as of v0.9.2 — the two compile-error
@@ -127,9 +188,7 @@ TrueSight-<version>-linux-x86_64/
 ├── uninstall.sh    ← removes from all known locations
 ├── VST3/TrueSight.vst3/
 ├── CLAP/TrueSight.clap
-├── LV2/TrueSight.lv2/
-└── Presets/*.xml   ← reference copies; factory presets are compiled in
-                       (see Presets section above), not read from here
+└── LV2/TrueSight.lv2/
 ```
 
 There is no `bin/TrueSight` standalone binary in the tarball — TrueSight is
@@ -145,10 +204,7 @@ cd build-deb && cpack
 ```
 
 Produces `spellbound-truesight_<version>_<arch>.deb`, installing to
-`/usr/lib/{vst3,clap,lv2}` via `dpkg`. Reference preset XMLs land under
-`/usr/share/truesight/presets/` instead of the tarball's top-level
-`Presets/` (same files, FHS-appropriate location — factory presets are
-still compiled in, not read from either location). Requires `dpkg-dev` on
+`/usr/lib/{vst3,clap,lv2}` via `dpkg`. No presets are packaged. Requires `dpkg-dev` on
 the build host (provides `dpkg-shlibdeps`, which auto-derives the
 package's runtime `Depends:`). Uninstall with
 `sudo apt remove spellbound-truesight`.
@@ -189,39 +245,34 @@ Source/
                                     Common's AdviceSet/deriveAdvice),
                                     LoudnessAnalyser (EBU R128 LRA), AnalysisResult
                                     (lock-free atomics read by the UI thread)
-  Presets/PresetManager.h/.cpp   — framework-free preset store: built-in
-                                    presets embedded at configure time (see
-                                    below) plus user presets from
-                                    ~/.config/MixAdvice/Presets (path
-                                    intentionally left unchanged by the
-                                    TrueSight rebrand — it's a locked
-                                    cross-repo contract with Codex/
-                                    MasterTweak's own preset schema, see
-                                    ../CLAUDE.md's Cross-Plugin Naming Note)
+  Presets/PresetManager.h/.cpp   — framework-free preset library read from the
+                                    folders listed above (Common's
+                                    loadPresetLibrary), swapped in atomically
+  Presets/PresetSelection.h      — selection remembered by name (DPF state
+                                    "preset"); guards a restore against the
+                                    stale index parameter saved next to it
   UI/MasteringAdvicePanel.h/.cpp — custom NanoVG panel (DGL NanoSubWidget):
                                     per-band EQ/mixbus/loudness numeric
                                     readout + resonance-cut list
 ```
-
-**Built-in presets:** `CMakeLists.txt` globs `Presets/*.xml` at *configure*
-time and generates `${CMAKE_BINARY_DIR}/generated/EmbeddedPresets.h/.cpp`
-(name → raw XML text), replacing the old `juce_add_binary_data` step.
-Editing/adding a preset file requires a re-configure, not just a rebuild.
 
 **DSP/UI link boundary (`FILES_COMMON`/`FILES_DSP`/`FILES_UI` in
 `CMakeLists.txt`):** DPF's `<name>-ui` static lib links against `<name>`
 (`FILES_COMMON`) but *not* `<name>-dsp`, so anything the UI reaches
 non-virtually and non-inline must live in `FILES_COMMON` even if it's
 conceptually DSP — this bit both `AdviceAdapter.cpp` and, initially,
-`PresetManager.cpp`/`EmbeddedPresets.cpp` (both now correctly in
-`FILES_COMMON`).
+`PresetManager.cpp` (both now correctly in `FILES_COMMON`).
 
 **Data flow:**
 
 ```
 run()
   └─ TrueSightPluginAdapter::run() (audio thread, real-time-safe)
-       └─ AnalyserEngine::process() — SevenBandSplitter → per-band RMS/peak/
+       ├─ getTimePosition().playing (DISTRHO_PLUGIN_WANT_TIMEPOS): a transport
+       │  start, like the Reset button, calls resetIntegrated()
+       ├─ AnalyserEngine::processLoudness() — every block, silence included, so
+       │  momentary/short-term fall back: LUFS M/S/I, LRA, true peak
+       └─ AnalyserEngine::process() — only above the signal gate: SevenBandSplitter → per-band RMS/peak/
           correlation/crest → AnalysisResult atomics; mono downmix pushed to
           ResonanceWorker's lock-free FIFO
             └─ ResonanceWorker background thread — FFT + peak-pick, publishes
@@ -229,16 +280,22 @@ run()
                  └─ TrueSightUI::uiIdle() (UI thread, ~30 Hz)
                       ├─ AnalysisResult::read() snapshot
                       ├─ SpectrumMeter / CorrelationGauge / PresetSelector — live meters
-                      └─ buildAnalysisSnapshot() → deriveAdvice() +
-                         buildResonancePeaks() → MasteringAdvicePanel::update()
+                      ├─ buildAnalysisSnapshot() → deriveAdvice() +
+                      │  buildResonancePeaks() → MasteringAdvicePanel::update()
+                      └─ buildAdvicePanelModel() (Analysis/AdvicePanelModel:
+                         computeProximity + deriveTextAdvice, live 3 s score,
+                         stable score after 30 s integrated, <= 6 lines, status;
+                         3 s meters: AnalyserEngine + Analysis/ShortTermMeters.h)
+                         → MasteringAdvicePanel::setProximity() and
+                         setScoreOverall() (the score output; -1 on UI close)
 ```
 
-**Preset system:** `PresetManager` holds the merged built-in + user preset
-list; `TrueSightPluginAdapter`'s single automatable parameter
-(`kParameterPresetIndex`) is the DAW-facing selector, mirrored into
-`TrueSightUI`'s `PresetSelector` widget via `parameterChanged()`/
-`onIndexSelected`. Each preset defines per-band target levels and other
-thresholds `deriveAdvice()` compares the live analysis against.
+**Preset system:** `PresetManager` holds the library and `PresetSelection` the
+current choice (see "Reference preset library" and "Parameters and states"
+above). `TrueSightUI` mirrors the plugin's actual selection in `uiIdle()`; after
+a Rescan that moves the selected preset to another index, it reports the new
+index to the host. Each preset defines the targets `deriveAdvice()` compares the
+live analysis against.
 
 ## JUCE-era sources
 

@@ -1,8 +1,8 @@
 #pragma once
 #include "audioplugins/common/analysis/LoudnessAnalyser.h"
 
-// Thin JUCE-facing wrapper over AudioPluginsCommon's causal LRA implementation
-// (ported from this exact class — see Common/CLAUDE.md's common/analysis entry).
+// Thin wrapper over AudioPluginsCommon's causal loudness implementation
+// (LRA ported from this exact class — see Common/CLAUDE.md's common/analysis entry).
 class LoudnessAnalyser
 {
 public:
@@ -13,6 +13,10 @@ public:
         impl_.processBlock (L, R, numSamples);
     }
     float getLraLu() const noexcept { return impl_.getLraLu(); }
+    float momentaryLufs() const noexcept { return impl_.momentaryLufs(); }
+    float shortTermLufs() const noexcept { return impl_.shortTermLufs(); }
+    float integratedLufs() const noexcept { return impl_.integratedLufs(); }
+    float truePeakDbtp() const noexcept { return impl_.truePeakDbtp(); }
 
 private:
     audioplugins::common::analysis::LoudnessAnalyser impl_;

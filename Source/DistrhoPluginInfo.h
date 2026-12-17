@@ -16,14 +16,18 @@
 #define DISTRHO_PLUGIN_NUM_INPUTS  2
 #define DISTRHO_PLUGIN_NUM_OUTPUTS 2
 #define DISTRHO_PLUGIN_IS_SYNTH    0
-// One persisted UI state: "zoom" (shared zoom pills, "0".."3", default "0" = 100%).
-// Validated with ZoomController::parseState; held in Common's lock-free ZoomStateHolder.
+// Persisted states:
+//  "zoom"   shared zoom pills, "0".."3", default "0" = 100%. Validated with
+//           ZoomController::parseState; held in Common's lock-free ZoomStateHolder.
+//  "preset" name of the selected reference preset (see Presets/PresetSelection.h).
+//  "lang"   advice language "fr"/"en", empty = unset (the UI follows the locale).
 #define DISTRHO_PLUGIN_WANT_STATE  1
-#define DISTRHO_PLUGIN_NUM_STATES  1
+#define DISTRHO_PLUGIN_NUM_STATES  3
 #define DISTRHO_PLUGIN_WANT_FULL_STATE 1  // required for the getState() override
 #define DISTRHO_PLUGIN_WANT_PROGRAMS 0
 #define DISTRHO_PLUGIN_WANT_MIDI_INPUT 0
 #define DISTRHO_PLUGIN_WANT_LATENCY 0
+#define DISTRHO_PLUGIN_WANT_TIMEPOS 1   // transport start resets integrated loudness
 
 #define DISTRHO_PLUGIN_CLAP_ID "com.spellbound.truesight"
 #define DISTRHO_PLUGIN_CLAP_FEATURES "audio-effect", "analyzer", "utility"
@@ -57,3 +61,16 @@
 // one combined object. Referenced nowhere outside DPF's LV2 export code, so
 // this is safe for VST3/CLAP.
 #define DISTRHO_PLUGIN_AND_UI_IN_SINGLE_OBJECT 0
+
+// Append only: hosts store automation by index (and LV2 numbers its ports from
+// it), so kParameterPresetIndex must stay 0. Everything after it is an output.
+enum Parameters {
+    kParameterPresetIndex,
+    kParameterLufsM,        // momentary loudness, LUFS
+    kParameterLufsS,        // short-term loudness, LUFS
+    kParameterLufsI,        // integrated loudness, LUFS
+    kParameterTruePeak,     // dBTP
+    kParameterCorrelation,  // L/R correlation
+    kParameterScore,        // proximity to the preset, -1 = none
+    kParameterCount
+};
