@@ -103,6 +103,7 @@ endif()
 dpf_add_plugin(TrueSight
     TARGETS ${TRUESIGHT_DPF_TARGETS}
     UI_TYPE opengl
+    USE_FILE_BROWSER TRUE
     FILES_COMMON
         Source/Analysis/AdviceAdapter.cpp
         Source/Analysis/AdviceExport.cpp

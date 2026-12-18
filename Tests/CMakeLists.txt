@@ -86,6 +86,7 @@ add_truesight_test(test_adapter_outputs
     AudioPluginsCommon::hui AudioPluginsCommon::dsp AudioPluginsCommon::analysis
     AudioPluginsCommon::io ${TRUESIGHT_ATOMIC_LIB})
 target_include_directories(test_adapter_outputs PRIVATE ${dpf_SOURCE_DIR}/distrho)
+target_compile_definitions(test_adapter_outputs PRIVATE DGL_USE_FILE_BROWSER)
 
 add_truesight_test(test_advice_export
     test_advice_export.cpp

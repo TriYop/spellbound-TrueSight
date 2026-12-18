@@ -315,6 +315,12 @@ static void labels_are_translated()
     CHECK(std::string(en.axes[kDynamics]) == "Dynamics");
 }
 
+static void adviceLabels_have_export_in_both_languages()
+{
+    CHECK(std::string(adviceLabels(Language::En).exportAdvice) == "Export");
+    CHECK(std::string(adviceLabels(Language::Fr).exportAdvice) == "Exporter");
+}
+
 int main()
 {
     model_without_preset_says_none_and_has_no_score();
@@ -333,5 +339,6 @@ int main()
     language_state_wins_over_locale();
     locale_follows_posix_precedence();
     labels_are_translated();
+    adviceLabels_have_export_in_both_languages();
     TEST_SUMMARY();
 }

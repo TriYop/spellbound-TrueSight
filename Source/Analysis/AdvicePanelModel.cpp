@@ -98,14 +98,14 @@ const AdviceLabels& adviceLabels (const an::Language lang)
 {
     static const AdviceLabels fr {
         "Score", "stable", { "Tonal", "Stéréo", "Dynamique", "Loudness" },
-        "Rescanner", "Remise à zéro",
+        "Rescanner", "Remise à zéro", "Exporter",
         "Lancez la lecture pour calculer les recommandations",
         "Dossier des presets : ",
         "Aucun écart notable avec la référence",
     };
     static const AdviceLabels en {
         "Score", "stable", { "Tonal", "Stereo", "Dynamics", "Loudness" },
-        "Rescan", "Reset",
+        "Rescan", "Reset", "Export",
         "Play audio to compute mastering recommendations",
         "Presets folder: ",
         "No notable deviation from the reference",

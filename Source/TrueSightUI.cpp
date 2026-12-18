@@ -1,7 +1,9 @@
 #include "TrueSightUI.h"
+#include "Analysis/AdviceExport.h"
 #include "audioplugins/common/presets/PresetBrowser.h"   // for PresetEntry only
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 START_NAMESPACE_DISTRHO
@@ -32,15 +34,17 @@ static constexpr uint kWindowHeight = 760;
 // have accumulated since the last resetPeaks().
 static constexpr float kPercentileWarmupSec = 2.0f;
 
-// Preset bar, left to right with 8px gaps: selector (closed 260x28), Rescan,
-// Reset, FR/EN pills; zoom pills right-aligned to the content edge
+// Preset bar, left to right with 8px gaps: selector (closed 188x28), Rescan,
+// Reset, Export, FR/EN pills (the selector was 260 before Export was added: the
+// 160px zoom strip needs minX <= 580 inside the fixed 760px window); zoom pills right-aligned to the content edge
 // (kWindowWidth - 20), clear of the language pills by 8px.
 static constexpr float kPresetBarX = 20.0f, kPresetBarY = 12.0f, kPresetBarH = 28.0f;
-static constexpr float kPresetSelectorW = 260.0f;
+static constexpr float kPresetSelectorW = 188.0f;
 static constexpr float kGap = 8.0f;
 static constexpr float kRescanX = kPresetBarX + kPresetSelectorW + kGap, kRescanW = 84.0f;
 static constexpr float kResetX = kRescanX + kRescanW + kGap, kResetW = 100.0f;
-static constexpr float kLanguageX = kResetX + kResetW + kGap, kLanguageW = 64.0f;
+static constexpr float kExportX = kResetX + kResetW + kGap, kExportW = 84.0f;
+static constexpr float kLanguageX = kExportX + kExportW + kGap, kLanguageW = 64.0f;
 static constexpr float kBarContentEnd = kLanguageX + kLanguageW;
 
 TrueSightUI::TrueSightUI()
@@ -96,6 +100,12 @@ TrueSightUI::TrueSightUI()
     fResetButton->setAbsolutePos(static_cast<int>(kResetX), static_cast<int>(kPresetBarY));
     fResetButton->setSize(static_cast<uint>(kResetW), static_cast<uint>(kPresetBarH));
     fResetButton->onClick = [this] { fPluginPtr->requestReset(); };   // applied by run()
+
+    fExportButton = std::make_unique<Button>(this);
+    fExportButton->setAbsolutePos(static_cast<int>(kExportX), static_cast<int>(kPresetBarY));
+    fExportButton->setSize(static_cast<uint>(kExportW), static_cast<uint>(kPresetBarH));
+    fExportButton->setEnabled(false);   // uiIdle() enables it once there is signal and a preset
+    fExportButton->onClick = [this] { startExport(); };
 
     fLanguagePills = std::make_unique<PillSelector>(this, 2);
     fLanguagePills->setAbsolutePos(static_cast<int>(kLanguageX), static_cast<int>(kPresetBarY));
@@ -161,6 +171,40 @@ void TrueSightUI::applyLanguage()
     const AdviceLabels& labels = adviceLabels(fLanguage);
     fRescanButton->setLabel(labels.rescan);
     fResetButton->setLabel(labels.reset);
+    fExportButton->setLabel(labels.exportAdvice);
+}
+
+void TrueSightUI::startExport()
+{
+    const auto* preset = syncPresetSelector();   // keeps fPresetView alive for this call
+    const auto snap = fPluginPtr->getAnalysisResult().read();
+    if (preset == nullptr || !canExportAdvice(snap, preset))
+        return;
+    std::string markdown = buildAdviceMarkdown(snap, *preset, kPercentileWarmupSec);
+    if (markdown.empty())
+        return;
+    fPendingExport = std::move(markdown);
+
+    const std::string startDir = adviceExportStartDir(std::getenv("HOME"), std::getenv("USERPROFILE"));
+    const std::string defaultName = adviceExportFileName(preset->name);
+    FileBrowserOptions options;
+    options.saving = true;
+    options.defaultName = defaultName.c_str();
+    options.title = fLanguage == Language::Fr ? "Enregistrer les conseils de mastering"
+                                              : "Save Mastering Advice";
+    options.startDir = startDir.c_str();
+    openFileBrowser(options);
+}
+
+void TrueSightUI::uiFileBrowserSelected(const char* filename)
+{
+    if (filename == nullptr)   // cancelled
+    {
+        fPendingExport.clear();
+        return;
+    }
+    writeAdviceExport(filename, fPendingExport);
+    fPendingExport.clear();
 }
 
 const audioplugins::common::analysis::PresetData* TrueSightUI::syncPresetSelector()
@@ -198,6 +242,7 @@ void TrueSightUI::uiIdle()
     const auto* preset = syncPresetSelector();
 
     const auto snap = fPluginPtr->getAnalysisResult().read();
+    fExportButton->setEnabled(canExportAdvice(snap, preset));
 
     std::array<float, BandConfig::numBands> levelsL{}, levelsR{}, refs{};
 
