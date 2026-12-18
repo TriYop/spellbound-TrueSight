@@ -30,6 +30,7 @@ protected:
     void uiIdle() override;
     void onNanoDisplay() override;
     void stateChanged(const char* key, const char* value) override;
+    void uiFileBrowserSelected(const char* filename) override;
 
 private:
     enum class Message { none, warmup, noPreset };
@@ -39,6 +40,7 @@ private:
     const audioplugins::common::analysis::PresetData* syncPresetSelector();
     void showMessage(Message message, const AdvicePanelModel& model);
     void applyLanguage();
+    void startExport();   // captures the markdown now, then opens the save dialog
     // A host-visible preset index change, wrapped in a begin/end edit gesture.
     void notifyHostPresetIndex(int index);
 
@@ -51,6 +53,8 @@ private:
     std::unique_ptr<audioplugins::common::hui::dgl::PresetSelector> fPresetSelector;
     std::unique_ptr<audioplugins::common::hui::dgl::Button> fRescanButton;
     std::unique_ptr<audioplugins::common::hui::dgl::Button> fResetButton;
+    std::unique_ptr<audioplugins::common::hui::dgl::Button> fExportButton;
+    std::string fPendingExport;   // markdown captured at click time, written on dialog accept
     std::unique_ptr<audioplugins::common::hui::dgl::PillSelector> fLanguagePills;   // FR, EN
     std::unique_ptr<audioplugins::common::hui::dgl::AdviceLabel> fWarmupLabel;
     std::unique_ptr<MasteringAdvicePanel> fAdvicePanel;

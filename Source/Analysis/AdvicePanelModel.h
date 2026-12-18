@@ -60,6 +60,7 @@ struct AdviceLabels
     std::array<const char*, 4> axes;   // same order as AdvicePanelModel::axisScores
     const char* rescan;
     const char* reset;
+    const char* exportAdvice;
     const char* warmup;
     const char* presetsFolder;
     const char* noAdvice;

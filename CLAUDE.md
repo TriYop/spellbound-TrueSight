@@ -243,6 +243,8 @@ Source/
                                     peak-pick), ResonancePeakMath,
                                     AdviceAdapter (bridges AnalysisResult to
                                     Common's AdviceSet/deriveAdvice),
+                                    AdviceExport (Markdown report, default file
+                                    name, writer: behind the Export button),
                                     LoudnessAnalyser (EBU R128 LRA), AnalysisResult
                                     (lock-free atomics read by the UI thread)
   Presets/PresetManager.h/.cpp   — framework-free preset library read from the
@@ -296,6 +298,17 @@ above). `TrueSightUI` mirrors the plugin's actual selection in `uiIdle()`; after
 a Rescan that moves the selected preset to another index, it reports the new
 index to the host. Each preset defines the targets `deriveAdvice()` compares the
 live analysis against.
+
+## Advice export
+
+The Export button (preset bar, after Reset) saves the advice as Markdown through
+DPF's save dialog (`USE_FILE_BROWSER`, `DISTRHO_UI_FILE_BROWSER`). Report text
+comes from Common's `formatAdviceMarkdown` and is English only. It needs a
+selected preset and a measured signal; unlike the JUCE version it has no
+"transport stopped" condition (a DPF UI cannot read the transport). Restored in
+2026-12 from the JUCE editor (`git show 065a917:Source/PluginEditor.cpp`, or
+`7923e9d:Source/_juce_reference/PluginEditor.cpp`). The preset selector was
+narrowed to 188 px to make room.
 
 ## JUCE-era sources
 
