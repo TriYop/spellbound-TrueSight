@@ -203,7 +203,8 @@ void TrueSightUI::uiFileBrowserSelected(const char* filename)
         fPendingExport.clear();
         return;
     }
-    writeAdviceExport(filename, fPendingExport);
+    if (! writeAdviceExport(filename, fPendingExport))
+        d_stderr("TrueSight: could not write the advice export to %s", filename);
     fPendingExport.clear();
 }
 
@@ -242,7 +243,11 @@ void TrueSightUI::uiIdle()
     const auto* preset = syncPresetSelector();
 
     const auto snap = fPluginPtr->getAnalysisResult().read();
-    fExportButton->setEnabled(canExportAdvice(snap, preset));
+    // Only on a change: Button::setEnabled() cancels a press in progress, so
+    // calling it every idle tick would drop most clicks.
+    const bool canExport = canExportAdvice(snap, preset);
+    if (fExportButton->isEnabled() != canExport)
+        fExportButton->setEnabled(canExport);
 
     std::array<float, BandConfig::numBands> levelsL{}, levelsR{}, refs{};
 
